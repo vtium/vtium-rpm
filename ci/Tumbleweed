@@ -1,0 +1,3 @@
+FROM opensuse/tumbleweed@sha256:a29eb2c8b515522b949d3d099a4cd825fb9a4ccb73e884141a74b45fbe24b83c
+RUN zypper --non-interactive install --no-recommends rpm-build make ncurses-utils findutils diffutils gzip tar && zypper clean --all
+RUN zypper --non-interactive install --no-recommends ncurses-devel && zypper clean --all

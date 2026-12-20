@@ -1,0 +1,29 @@
+#!/bin/bash
+# Build and sign in separate containers. Only the public key reaches the client.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 3 ]]; then
+    echo "Usage: ci/rehearse fedora|tumbleweed SOURCE.tar.gz NEW_OUTPUT_DIR" >&2
+    exit 2
+fi
+source_file=$(realpath -e "$2")
+case "$1" in
+    fedora) build=${FEDORA_BUILDER:?}; base=fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e;;
+    tumbleweed) build=${SUSE_BUILDER:?}; base=opensuse/tumbleweed@sha256:a29eb2c8b515522b949d3d099a4cd825fb9a4ccb73e884141a74b45fbe24b83c;;
+    *) exit 2;;
+esac
+mkdir "$3"
+out=$(realpath "$3")
+mkdir "$out"/{unsigned,repository,negative}
+run=(docker run --rm --pull=never --network none -v "$PWD/ci:/recipe/ci:ro"
+     -v "$PWD/vtium-terminfo.spec:/recipe/vtium-terminfo.spec:ro")
+user=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
+"${run[@]}" "${user[@]}" -v "$source_file:/source:ro" -v "$out/unsigned:/out" "$build" /recipe/ci/build
+"${run[@]}" "${user[@]}" -v "$out/unsigned:/input:ro" -v "$out/repository:/out" \
+    -v "$out/negative:/negative" "${FEDORA_BUILDER:?}" /recipe/ci/sign-test
+for mode in altered unsigned original; do
+    repo=repository
+    if [[ $mode == unsigned ]]; then repo=negative; fi
+    "${run[@]}" -v "$out/$repo:/repo:ro" -v "$out/repository/test.asc:/key.asc:ro" \
+        "$base" /recipe/ci/check-client "$1" "$mode"
+done

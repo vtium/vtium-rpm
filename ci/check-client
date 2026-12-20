@@ -1,0 +1,64 @@
+#!/bin/bash
+# Called by rehearse in a clean, networkless container.
+set -euo pipefail
+[[ -f /.dockerenv && -f /key.asc ]]
+case "$1" in
+    fedora)
+        config=/etc/yum.repos.d/vtium.repo
+        install=(dnf -y --repo=vtium install vtium-terminfo)
+        remove=(dnf -y --repo=vtium remove vtium-terminfo)
+        ;;
+    tumbleweed)
+        config=/etc/zypp/repos.d/vtium.repo
+        install=(zypper --non-interactive install --repo vtium vtium-terminfo)
+        remove=(zypper --non-interactive --no-refresh remove vtium-terminfo)
+        ;;
+    *) exit 2;;
+esac
+mkdir /tmp/vtium
+cp -R /repo/. /tmp/vtium/
+cat >"$config" <<'REPO'
+[vtium]
+name=VTium rehearsal
+baseurl=file:///tmp/vtium
+enabled=1
+gpgcheck=1
+pkg_gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///key.asc
+REPO
+rpmkeys --import /key.asc
+if [[ $2 == unsigned ]]; then
+    if "${install[@]}" >/tmp/result 2>&1; then
+        echo "Installed an unsigned RPM from a signed index" >&2
+        exit 1
+    fi
+    cat /tmp/result
+    grep -Eiq 'unsigned|not signed|no signature' /tmp/result
+    if rpm -q vtium-terminfo; then exit 1; fi
+    exit 0
+fi
+rpmkeys --checksig /repo/*.rpm
+cp /repo/*.rpm /tmp/broken.rpm
+printf damaged >>/tmp/broken.rpm
+if rpmkeys --checksig /tmp/broken.rpm; then
+    echo "rpmkeys accepted a changed package" >&2
+    exit 1
+fi
+if [[ $2 == altered ]]; then
+    echo >> /tmp/vtium/repodata/repomd.xml
+    if "${install[@]}" >/tmp/result 2>&1; then
+        echo "Accepted a change to signed metadata" >&2
+        exit 1
+    fi
+    cat /tmp/result
+    grep -Eiq 'repomd.xml GPG signature verification error|Signature verification failed for .*repomd.xml' /tmp/result
+    if rpm -q vtium-terminfo; then exit 1; fi
+    exit 0
+fi
+"${install[@]}"
+rpm -V vtium-terminfo
+rpm -ql vtium-terminfo
+[[ -s /usr/share/terminfo/x/xterm-vtium && -s /usr/share/terminfo/v/vtium ]]
+"${remove[@]}"
+[[ ! -e /usr/share/terminfo/x/xterm-vtium && ! -e /usr/share/terminfo/v/vtium ]]

@@ -1,0 +1,23 @@
+#!/bin/bash
+# The key lives only in this disposable container. Export just its public half.
+set -euo pipefail
+cd /input
+sha256sum --strict --check SHA256SUMS
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d)
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key \
+    'vtium RPM rehearsal <test@example.invalid>' rsa3072 sign 1d
+key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" && !n++ { print $10 }')
+[[ $key =~ ^[0-9A-F]{40}$ ]]
+gpg --batch --armor --export "$key" > /out/test.asc
+# A second signed index deliberately lists an unsigned package.
+cp ./*.rpm /negative/
+(cd /negative
+    createrepo_c .
+    gpg --batch --armor --detach-sign -u "$key" repodata/repomd.xml)
+cp ./*.rpm /out/
+cd /out
+rpmsign --define "_openpgp_sign_id $key" --addsign ./*.rpm
+createrepo_c .
+gpg --batch --armor --detach-sign -u "$key" repodata/repomd.xml
+sha256sum ./*.rpm > SHA256SUMS

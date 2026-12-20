@@ -1,0 +1,5 @@
+*.rpm
+*.tar.gz
+SHA256SUMS
+repodata/
+test.asc
