@@ -71,7 +71,7 @@ One rule affects the whole `init_t` domain. It allows reading and writing PTY ma
 
 ### What the guest checks
 
-The test requires enforcement on each boot. It checks the service label, the login process, its parent broker, and the tester’s shell. The pinned images map the tester to `unconfined_t`. The guest checks for a stored descriptor and exercises the getty fallback on a free VT while the policy is installed.
+The test requires enforcement on each boot. It checks the service label, the login process, its parent broker, and the tester’s shell. The pinned images map the tester to `unconfined_t`. The drawing and session workers must have empty permitted, effective, and bounding capability sets with NoNewPrivs enabled. The guest checks for a stored descriptor and exercises the getty fallback on a free VT while the policy is installed.
 
 The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes both RPMs, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT.
 
@@ -87,6 +87,8 @@ ci/test-native fedora45-getty "$upstream" "$images/Fedora-Cloud-Base-Generic-45-
 ```
 
 ### Limits of the trial
+
+**Direct VT switching remains under review.** Both Fedora guests reached login, but repeated runs sometimes left VT 3 without DRM master. The getty fallback can then appear in its place. The clean guest switches back to VT 1 and returns to VT 3. It checks the active broker against the virtio card’s DRM client table at both steps.
 
 These tests cover direct mode in a virtual machine. The guest used CPU drawing. In particular, SELinux denied executable memory for the software GPU driver. The policy also leaves access to kernel messages and some shader cache operations restricted. Keep the audit logs for review. The trial leaves hardware acceleration, seat mode, and other user mappings open.
 
