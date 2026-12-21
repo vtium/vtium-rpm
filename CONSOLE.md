@@ -6,6 +6,8 @@ This local trial uses Fedora 44 and openSUSE Tumbleweed on x86_64. It builds the
 
 The [manual CI workflow](.github/workflows/console.yml) runs the build and client trials. It has read access only. No workflow publishes these packages. The VM trials run locally.
 
+The [public RPM key](ci/release.asc) has fingerprint `B379F20FDAE63904BBCA98459488D5B384A02A08`. The trials below use disposable keys. Keep the release key out of the trial keyrings.
+
 ## Prepare the builder and runtime images
 
 Use the tools and trusted checkout from the [terminfo trial](README.md). Build the two base builders there first. The next commands prepare the additional builders and two clients. The runtime images contain vtium's dependencies and no compiler. The images use each distribution's current repositories, so record the image IDs when comparing runs.
