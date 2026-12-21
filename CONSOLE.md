@@ -74,12 +74,29 @@ ci/test-native fedora45-getty "$upstream" "$images/Fedora-Cloud-Base-Generic-45-
     "$work/fedora/trial/repository" "$work/boot-fedora45"
 ```
 
+### Fedora removal and the RPM transaction lock
+
+The removal script runs while `vtium` still provides `vtium-console`. It checks which packages provide the console before changing any getty links. A failed query or a list missing `vtium` stops removal. If both `vtium` and a replacement appear, the script leaves the links in place. The [offline test](ci/test-policy-removal) simulates each outcome with the installed scriptlet.
+
+The Fedora 44 guest with RPM 6.0.1 and the Fedora 44 container with RPM 6.0.2 both printed `can't create transaction lock` during that lookup. The Fedora 45 guest with RPM 6.1.0 completed the same lookup without the diagnostic. We reproduced the [upstream regression](https://github.com/rpm-software-management/rpm/issues/4110) with an unrelated installed package while another process held the transaction lock. The key store used the same lock. [RPM 6.1](https://rpm.org/releases/6.1.0) separated the locks.
+
+Keep the diagnostic visible. On Fedora 44 the query returned the installed provider and the guest recovered getty. Check the RPM version and provider outside the transaction, then verify the removal log and the next login. A successful package manager exit alone cannot establish that the console returned.
+
+```sh
+rpm --version
+rpm -q --whatprovides vtium-console
+```
+
+## Tumbleweed login under SELinux
+
+The [pinned snapshot](ci/native/images.sha256) from 19 December 2026 uses `selinux-policy-targeted-20261215-1.1` and RPM 4.20.1. Its installed kmscon module permits `sys_admin` and `sys_tty_config` in `kmscon_t`. The Fedora module is absent from the Tumbleweed RPM.
+
+In the full trial the guest accepted the password. SELinux then denied the transition from `unconfined_service_t` to the tester’s `unconfined_t` when login executed Bash. It also denied systemd in `init_t` read and write access to `ptmx_t`. Check these separately when testing a Tumbleweed policy. Keep enforcement on and verify a real shell and descriptor storage before advertising the console RPM.
+
 ## Limits of the trial
 
 The Fedora guests exercise direct mode with CPU drawing. The [policy notes](selinux/README.md#what-remains-unverified) describe the remaining denials.
 
-The Fedora recipe leaves Tumbleweed’s policy unchanged. Its enforcing guest denies the transition to the shell after authentication. Keep the Tumbleweed console RPM out of installation instructions until the corresponding guest passes.
-
 For an independent recovery test, pass `--recovery` before the distribution name and choose a new output directory. This test installs the packages, reboots, removes them, and checks that a user can start a shell through getty on tty1 after another reboot. The three recovery boots do not count as a full trial.
 
-Fedora's RPM provider query during removal reports contention on the transaction lock. The query returns the installed provider and the removal restores getty in the tested guest. Investigate the warning before publication. The first two revisions share an upstream version, so this trial also leaves upgrades across upstream releases open.
+The first two revisions share an upstream version, so this trial leaves upgrades across upstream releases open.

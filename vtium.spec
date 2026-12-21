@@ -21,7 +21,7 @@ BuildRequires:  selinux-policy-devel checkpolicy
 Requires:       selinux-policy-targeted
 Requires(post): policycoreutils libselinux-utils
 Requires(postun): policycoreutils libselinux-utils procps-ng
-Requires(preun):  procps-ng libselinux-utils
+Requires(preun):  procps-ng libselinux-utils grep
 %endif
 Summary:        Terminal emulator for the Linux console
 License:        MIT
@@ -181,6 +181,14 @@ if [ "$1" -eq 0 ]; then
     require_idle
 %endif
     providers=$(rpm -q --whatprovides vtium-console --qf '%%{NAME}\n') || exit 1
+%if ! 0%{?suse_version}
+    # The installed package still provides the console at this point.
+    # Only a second provider can justify leaving the links in place.
+    if ! printf '%%s\n' "$providers" | grep -Fxq vtium; then
+        echo 'Cannot confirm the installed VTium console provider. Stopping removal.' >&2
+        exit 1
+    fi
+%endif
     if [ "$providers" = vtium ]; then
 %if 0%{?suse_version}
         vtium console disable --all || echo 'Check the getty links under /etc/systemd/system before rebooting.'

@@ -83,6 +83,8 @@ remove_pair() {
             systemctl is-active vtium@tty3.service
         fi
         systemctl stop 'vtium@tty*.service'
+        rpm --version
+        rpm -q --whatprovides vtium-console --qf '%{NAME}\n' | grep -Fx vtium
     fi
     rpm -ev vtium vtium-terminfo
     if $fedora; then

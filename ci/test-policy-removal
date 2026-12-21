@@ -18,7 +18,15 @@ ps() {
     return 0
 }
 selinuxenabled() { return 0; }
-rpm() { echo vtium; }
+rpm() {
+    case "$scenario" in
+        query-fails) echo vtium; return 1 ;;
+        empty) return 0 ;;
+        missing) echo vtium-minspec ;;
+        replacement) printf '%s\n' vtium-minspec vtium ;;
+        *) echo vtium ;;
+    esac
+}
 vtium() {
     echo "$*" >>actions
     case "$scenario" in
@@ -30,6 +38,21 @@ semodule() { echo unload >>actions; }
 restorecon() { :; }
 export -f ps selinuxenabled rpm vtium semodule restorecon
 export scenario
+# At preun the old package still provides the console. Never infer that
+# there is a replacement from a failed or incomplete query.
+for scenario in query-fails empty missing; do
+    : >actions
+    if bash pre 0; then
+        echo "Erase continued during $scenario" >&2
+        exit 1
+    fi
+    test ! -s actions
+done
+scenario=replacement
+bash pre 0
+test ! -s actions
+echo "Kept the replacement provider's console links"
+
 for scenario in disable-fails switching late; do
     : >actions
     if [[ $scenario == late ]]; then

@@ -12,7 +12,7 @@ This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. W
 | --- | --- |
 | Fedora 44 | The console RPM installs a [targeted SELinux module](selinux/README.md). The guide explains VT switching, login and safe removal. |
 | Fedora 45 | The [compatibility trial](CONSOLE.md#fedora-45-compatibility-check) uses the Fedora 44 RPMs. The stock image assigns the consoles to kmscon. |
-| openSUSE Tumbleweed | The recipe omits the Fedora module. [The guest test](CONSOLE.md#limits-of-the-trial) still needs to pass login under enforcement. |
+| openSUSE Tumbleweed | The recipe omits the Fedora module. [The guest test](CONSOLE.md#tumbleweed-login-under-selinux) still needs to pass login under enforcement. |
 
 ## Verify the release inputs
 
