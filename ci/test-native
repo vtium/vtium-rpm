@@ -25,7 +25,7 @@ pin=$(sed -n "${image_line}p" "$ci/native/images.sha256")
 (cd "$(dirname "$image")"; echo "$pin" | sha256sum --strict -c -)
 mkdir -m700 "$5"
 dir=$(realpath "$5")
-driver=bc927bf05642c52a645110d52f870b7dfbdfba11
+driver=ad59f958fe22c82c3e87e56376a211a74ea49aed
 git -C "$2" archive "$driver" tools/tier3/native tools/tier3/t3_common.py \
     tools/tier3/t3_qemu.py tools/tier3/t3img.py tools/tier3/guest/tier3-install \
     tools/tier3/guest/tier3-install.service | tar -x -C "$dir"
