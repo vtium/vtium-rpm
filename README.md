@@ -1,8 +1,10 @@
 # VTium RPM packages
 
+**Keep the console RPMs in disposable guests.** On Fedora 44 and Tumbleweed with SELinux enforcing, installation claims the free virtual terminals. After reboot, login authenticates the user but fails to start a shell. Installing these test packages on a real console can leave you without a login prompt.
+
 This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. When you use SSH from [vtium](https://github.com/vtium/vtium), the remote machine needs a description of your terminal. This package supplies `xterm-vtium` and its alias `vtium`. Installing it alone leaves the login console unchanged.
 
-**This is a local rehearsal.** No public RPM repository or production key is available here. The console RPM, boot and upgrade tests, and publication remain open in [the packaging plan](https://github.com/vtium/vtium/issues/349).
+**This is a local rehearsal.** No public RPM repository or production key is available here. The [console trial](CONSOLE.md) adds a paired build and guest tests. The [packaging plan](https://github.com/vtium/vtium/issues/349) tracks publication.
 
 ## Verify the release inputs
 

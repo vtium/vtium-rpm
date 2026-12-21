@@ -1,0 +1,3 @@
+ARG BUILDER=vtium-rpm-tumbleweed:local
+FROM ${BUILDER}
+RUN sed -i "s|http://download.opensuse.org/|https://download.opensuse.org/|g" /etc/zypp/repos.d/repo-oss.repo && zypper --non-interactive install --no-recommends --repo repo-oss rust cargo gcc systemd-devel libudev-devel libxkbcommon-devel 'pkgconfig(libseat)' fontforge python3 pkg-config zstd which && zypper clean --all

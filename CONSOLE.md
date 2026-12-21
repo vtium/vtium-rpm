@@ -1,0 +1,68 @@
+# Test VTium console RPMs
+
+**Keep the console RPMs in disposable guests.** On Fedora 44 and Tumbleweed with SELinux enforcing, installation claims the free virtual terminals. After reboot, login authenticates the user but fails to start a shell. Installing these test packages on a real console can leave you without a login prompt.
+
+This local trial uses Fedora 44 and openSUSE Tumbleweed on x86_64. It builds the console and its matching terminfo package twice from vtium 0.1.0-alpha.17. Revision 1 supplies the starting point for an upgrade to revision 2. Both contain the same upstream release. Keep these test packages and their disposable keys away from production systems.
+
+The [manual CI workflow](.github/workflows/console.yml) runs the build and client trials. It has read access only. No workflow publishes these packages. The VM trials run locally.
+
+## Prepare the builder and runtime images
+
+Use the tools and trusted checkout from the [terminfo trial](README.md). Build the two base builders there first. The next commands prepare the additional builders and two clients. The runtime images contain vtium's dependencies and no compiler. The images use each distribution's current repositories, so record the image IDs when comparing runs.
+
+```sh
+export FEDORA_BUILDER=vtium-console-fedora:local SUSE_BUILDER=vtium-console-tumbleweed:local
+export FEDORA_CLIENT=vtium-client-fedora:local SUSE_CLIENT=vtium-client-tumbleweed:local
+docker build -t "$FEDORA_BUILDER" - <ci/Fedora.console
+docker build -t "$SUSE_BUILDER" - <ci/Tumbleweed.console
+docker build -t "$FEDORA_CLIENT" - <ci/Fedora.runtime
+docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
+```
+
+## Build and install
+
+Use Bash from the repository root. Keep about 10 GiB free. The checkout in `upstream` must contain the signed release tag. Only the download and verification steps need network access.
+
+```sh
+set -euo pipefail
+work=$(mktemp -d)
+upstream=$work/vtium
+git clone --depth 1 --branch v0.1.0-alpha.17 https://github.com/vtium/vtium.git "$upstream"
+mkdir "$work/inputs"
+gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -D "$work/inputs"
+while IFS=$'\t' read -r name hash url; do
+    curl -fLsS --retry 3 "$url" -o "$work/inputs/$name"
+    (cd "$work/inputs" && printf '%s  %s\n' "$hash" "$name" | sha256sum --strict -c -)
+done <ci/inputs.tsv
+for os in fedora tumbleweed; do
+    ci/rehearse-console "$os" "$upstream" "$work/inputs" "$work/$os"
+done
+```
+
+The [input list](ci/inputs.tsv) pins the source, vendored crates, dependency manifest, and font sources. The release files must match the upstream checksums and attestations. The build runs as your user. The upstream font checks verify the generated Cullet Mono faces against their pins. The Tumbleweed recipe adapts FontForge's version label while preserving the actual version.
+
+The build uses ThinLTO for the console. Fedora's Rust 1.94.1 and 1.100.1 abort during full LTO in the renderer's `doubled_glyph` function. The Cargo profile keeps the upstream feature set and size optimization.
+
+A separate container signs the RPMs and indexes with a disposable key. Fresh clients check rejection of altered metadata and unsigned packages. A third client installs with DNF or Zypper, edits a configuration file, upgrades, and removes the packages. Inspect the signed files under `$work/$os/trial/repository`. Embedded signatures change the file digests.
+
+## Boot the package pairs
+
+Use Linux with KVM, QEMU, xorriso, Python 3.11 or newer, and the full vtium checkout with the pinned guest tools. Set `images` to the folder where you keep the two images. Download the [Fedora Cloud image](https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/) and the [Tumbleweed cloud image](https://download.opensuse.org/tumbleweed/appliances/) named in [the image list](ci/native/images.sha256). Verify their signed checksums against the distribution keys. Tumbleweed rotates snapshots. A missing snapshot requires review of the new image and its checksum.
+
+```sh
+git -C "$upstream" fetch origin feat/a18-native-vm
+ci/test-native fedora "$upstream" "$images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2" \
+    "$work/fedora/trial/repository" "$work/boot-fedora"
+ci/test-native tumbleweed "$upstream" "$images/openSUSE-Tumbleweed-Minimal-VM.x86_64-1.0.0-Cloud-Snapshot20261219.qcow2" \
+    "$work/tumbleweed/trial/repository" "$work/boot-tumbleweed"
+```
+
+Use a fresh output directory per run. The seed boot installs runtime dependencies from the distribution. Keep the test disks private. They contain a local test account. The seven offline boots use the shared [tier 3 guest probes](https://github.com/vtium/vtium/tree/bc927bf05642c52a645110d52f870b7dfbdfba11/tools/tier3/native) and the RPM adapter. Inspect each boot's serial logs and screenshots. The standalone RPM trial leaves release approval, graphical login, and security policy review open.
+
+## Investigate a failed login
+
+The clean guest installs the signed pair before booting into vtium. Read `clean/login/events.log` under the output directory. On both pinned images, SELinux denies a process transition from `unconfined_service_t` to `unconfined_t` when login launches `/usr/bin/bash`. The logs also show denials when systemd accesses `/dev/ptmx`. Keep enforcement on. The full trial stops here, so the live upgrade remains unverified.
+
+For an independent recovery test, pass `--recovery` before the distribution name and choose a new output directory. This test installs the packages, reboots, removes them, and checks that a user can start a shell through getty on tty1 after another reboot. The three recovery boots do not count as a full trial.
+
+Fedora's RPM provider query during removal reports contention on the transaction lock. The query returns the installed provider and the removal restores getty in the tested guest. Investigate the warning before publication. The first two revisions share an upstream version, so this trial also leaves upgrades across upstream releases open.

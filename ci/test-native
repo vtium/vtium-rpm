@@ -1,0 +1,89 @@
+#!/bin/bash
+# Exercise the package pair on two throwaway disks with tier 3's guest probes.
+set -euo pipefail
+recovery=false
+if [[ ${1-} == --recovery ]]; then
+    recovery=true
+    shift
+fi
+if [[ $# != 5 ]]; then
+    echo 'usage: ci/test-native [--recovery] fedora|tumbleweed VTIUM_CLONE IMAGE REPOSITORY NEW_DIRECTORY' >&2
+    exit 2
+fi
+ci=$(dirname "$(realpath "$0")")
+image=$(realpath -e "$3")
+repo=$(realpath -e "$4")
+case "$1" in
+    fedora) suffix=fc44; image_line=1;;
+    tumbleweed) suffix=tw; image_line=2;;
+    *) exit 2;;
+esac
+pin=$(sed -n "${image_line}p" "$ci/native/images.sha256")
+[[ ${image##*/} = "${pin##* }" ]]
+(cd "$(dirname "$image")"; echo "$pin" | sha256sum --strict -c -)
+mkdir -m700 "$5"
+dir=$(realpath "$5")
+driver=bc927bf05642c52a645110d52f870b7dfbdfba11
+git -C "$2" archive "$driver" tools/tier3/native tools/tier3/t3_common.py \
+    tools/tier3/t3_qemu.py tools/tier3/t3img.py tools/tier3/guest/tier3-install \
+    tools/tier3/guest/tier3-install.service | tar -x -C "$dir"
+tools=$dir/tools/tier3/native
+python3 "$tools/qemu.py" image "$image" "$1" "$ci/native/images.sha256"
+run=$(cat /proc/sys/kernel/random/uuid)
+previous=0.1.0~alpha.17-1.$suffix
+candidate=0.1.0~alpha.17-2.$suffix
+printf '%s\n' "$run" "$1 $previous $candidate" "$pin" >"$dir/run"
+cp "$repo"/{test.asc,SHA256SUMS} "$dir/"
+for ver in "$previous" "$candidate"; do
+    cp "$repo/vtium-$ver.x86_64.rpm" "$repo/vtium-terminfo-$ver.noarch.rpm" "$dir/"
+done
+(cd "$dir" && sha256sum --strict --check SHA256SUMS)
+mkdir "$dir/seed"
+base=$dir/seed/base.qcow2
+qemu-img create -f qcow2 -F qcow2 -b "$image" "$base" 12G
+python3 "$tools/qemu.py" seed "$dir/seed" "$base" "$ci/native/$1"
+guests=(clean upgrade)
+if $recovery; then guests=(clean); fi
+for guest in "${guests[@]}"; do
+    mkdir "$dir/$guest"
+    disk=$dir/$guest/os.qcow2
+    qemu-img create -f qcow2 -F qcow2 -b "$base" "$disk"
+    phases=(install login)
+    if $recovery; then phases=(install remove getty); fi
+    if [[ $guest == upgrade ]]; then phases=(old live login remove getty); fi
+    for phase in "${phases[@]}"; do
+        echo "$1 $guest $phase"
+        work=$dir/$guest/$phase
+        disc=$work/disc
+        mkdir -p "$disc"
+        echo "$run-$guest" >"$disc/runid"
+        echo "$guest" >"$disc/guest"
+        echo "$phase" >"$disc/phase"
+        echo "$previous" >"$disc/previous"
+        echo "$candidate" >"$disc/candidate"
+        cp "$tools"/{check,setup} "$ci/native/packages" "$disc/"
+        case "$phase" in
+            install|old|live)
+                ver=$candidate
+                if [[ $phase == old ]]; then ver=$previous; fi
+                cp "$dir"/*-"$ver".*.rpm "$dir/test.asc" "$disc/"
+                grep -F -- "-$ver." "$dir/SHA256SUMS" >"$work/expected"
+                (cd "$disc"; sha256sum --strict -c ../expected)
+                ;;
+        esac
+        python3 "$tools/qemu.py" "$phase" "$work" "$disk" "$guest"
+        tr -d '\r' <"$work/events.log" >"$work/events"
+        grep -Fx "A18-RUN $run-$guest $phase" "$work/events"
+        grep -Fx A18-PASS "$work/events"
+        if [[ -f $work/expected ]]; then
+            sed 's|  \./|  |' "$work/expected" | while read -r digest name; do
+                grep -Fx "$digest  $name" "$work/events"
+            done
+        fi
+    done
+done
+if $recovery; then
+    echo 'Recovery only. Check the restored getty login. This run skips the vtium login and upgrade.'
+else
+    echo 'The seven guest boots passed. Review the saved logs and screens.'
+fi

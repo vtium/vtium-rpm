@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+if [[ $# != 3 ]]; then
+    echo 'Usage: ci/test-console fedora|tumbleweed RPMDIR NEW_OUTPUT' >&2
+    exit 2
+fi
+ci=$(dirname "$(realpath "$0")")
+case "$1" in
+    fedora) suffix=fc44; runtime=${FEDORA_CLIENT:?};;
+    tumbleweed) suffix=tw; runtime=${SUSE_CLIENT:?};;
+    *) exit 2;;
+esac
+mkdir "$3"
+out=$(realpath "$3")
+mkdir "$out"/{unsigned,repository,negative}
+for rev in 1 2; do
+    ver=0.1.0~alpha.17-$rev.$suffix
+    cp "$2/x86_64/vtium-$ver.x86_64.rpm" "$2/noarch/vtium-terminfo-$ver.noarch.rpm" "$out/unsigned/"
+done
+(cd "$out/unsigned"; sha256sum ./*.rpm > SHA256SUMS)
+run=(docker run --rm --pull=never --network none -v "$ci:/recipe/ci:ro")
+"${run[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$out/unsigned:/input:ro" -v "$out/repository:/out" -v "$out/negative:/negative" \
+    "${FEDORA_BUILDER:?}" /recipe/ci/sign-test
+for mode in altered unsigned original; do
+    repo=repository
+    if [[ $mode == unsigned ]]; then repo=negative; fi
+    "${run[@]}" -v "$out/$repo:/repo:ro" -v "$out/repository/test.asc:/key.asc:ro" \
+        "$runtime" /recipe/ci/check-console "$1" "$mode"
+done

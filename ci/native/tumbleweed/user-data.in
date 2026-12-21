@@ -1,0 +1,32 @@
+#cloud-config
+users:
+  - name: tester
+    plain_text_passwd: tester
+    lock_passwd: false
+    shell: /bin/bash
+ssh_pwauth: false
+write_files:
+  - path: /usr/local/sbin/tier3-install
+    permissions: "0755"
+    encoding: b64
+    content: @tier3-install@
+  - path: /etc/systemd/system/tier3-install.service
+    permissions: "0644"
+    encoding: b64
+    content: @tier3-install.service@
+  - path: /root/provision
+    content: |
+      exec > /dev/ttyS1 2>&1
+      set -euo pipefail
+      trap 'echo A18-FAIL' ERR
+      zypper --non-interactive install --no-recommends --repo repo-oss libseat1 libxkbcommon0 'libEGL.so.1()(64bit)' libgbm1 util-linux ncurses-utils kbd diffutils procps shadow
+      command -v login
+      rpm -qf /usr/lib64/security/pam_systemd.so
+      systemctl enable tier3-install.service
+      systemctl mask NetworkManager-wait-online.service systemd-networkd-wait-online.service
+      touch /etc/cloud/cloud-init.disabled
+      touch /home/tester/.hushlogin
+      echo A18-PASS
+      systemctl poweroff
+runcmd:
+  - [bash, /root/provision]

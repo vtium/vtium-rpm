@@ -1,8 +1,8 @@
 #!/bin/bash
 # Run with a local vtium checkout containing the signed release tag.
 set -euo pipefail
-if [[ $# != 2 ]]; then
-    echo "Usage: ci/verify VTIUM_CHECKOUT RELEASE_DIRECTORY" >&2
+if [[ $# != 2 && ( $# != 3 || ${3-} != --console ) ]]; then
+    echo "Usage: ci/verify VTIUM_CHECKOUT RELEASE_DIRECTORY [--console]" >&2
     exit 2
 fi
 ci=$(realpath "$(dirname "$0")")
@@ -14,7 +14,15 @@ git -C "$1" -c gpg.ssh.allowedSignersFile="$ci/allowed_signers" \
 cd "$2"
 sha256sum --strict -c "$ci/source.sha256"
 grep -Fx -f "$ci/source.sha256" SHA256SUMS
-for file in SHA256SUMS "vtium-${tag#v}.tar.gz"; do
+files=(SHA256SUMS "vtium-${tag#v}.tar.gz")
+if [[ $# == 3 ]]; then
+    while IFS=$'\t' read -r name digest _; do
+        printf '%s  %s\n' "$digest" "$name" | sha256sum --strict -c -
+        if [[ $name == vtium-* ]]; then grep -Fx "$digest  $name" SHA256SUMS; fi
+    done <"$ci/inputs.tsv"
+    files+=("vtium-${tag#v}-vendor.tar.zst" "vtium-${tag#v}-dependencies.tsv")
+fi
+for file in "${files[@]}"; do
     gh attestation verify "$file" --repo vtium/vtium \
         --signer-workflow vtium/vtium/.github/workflows/release-vendor.yml \
         --source-ref "refs/tags/$tag" --source-digest "$commit" --deny-self-hosted-runners

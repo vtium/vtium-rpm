@@ -1,0 +1,2 @@
+FROM fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+RUN dnf -y --setopt=install_weak_deps=False install systemd systemd-pam libseat libxkbcommon libglvnd-egl mesa-libgbm ncurses util-linux findutils shadow-utils && dnf clean all

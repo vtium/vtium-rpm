@@ -1,0 +1,26 @@
+# Sourced only in the disposable guest by the shared tier 3 package test.
+# Preserve denials when a login authenticates but never launches a shell.
+if command -v getenforce >/dev/null; then getenforce; fi
+journalctl -b --no-pager --follow --grep='avc:.*denied|apparmor=.*DENIED|LOGIN ON' &
+if test -f /var/log/audit/audit.log; then
+    tail -n 100 -F /var/log/audit/audit.log | grep --line-buffered '^type=AVC ' &
+fi
+
+install_pair() {
+    rpmkeys --import /run/a18/test.asc
+    rpmkeys --checksig /run/a18/*.rpm
+    rpm -Uv /run/a18/*.rpm
+}
+expect_pair() {
+    local pkg
+    for pkg in vtium vtium-terminfo; do
+        test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$pkg")" = "$1"
+    done
+    for user in vtium vtium-session vtium-image; do id "$user"; done
+    infocmp -x xterm-vtium >/dev/null
+}
+remove_pair() {
+    rpm -ev vtium vtium-terminfo
+    test ! -e /usr/bin/vtium
+    test ! -e /usr/share/terminfo/x/xterm-vtium
+}

@@ -1,0 +1,57 @@
+name: RPM console trial
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  console:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [fedora, tumbleweed]
+    env:
+      FEDORA_BUILDER: vtium-console-fedora:local
+      FEDORA_CLIENT: vtium-client-fedora:local
+      SUSE_BUILDER: vtium-console-tumbleweed:local
+      SUSE_CLIENT: vtium-client-tumbleweed:local
+      DISTRO: ${{ matrix.distribution }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Fetch the signed release and pinned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.1.0-alpha.17 https://github.com/vtium/vtium.git "$RUNNER_TEMP/vtium"
+          mkdir "$RUNNER_TEMP/inputs"
+          gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -D "$RUNNER_TEMP/inputs"
+          while IFS=$'\t' read -r name digest url; do
+            file="$RUNNER_TEMP/inputs/$name"
+            curl --retry 3 --proto '=https' -fLsS "$url" -o "$file"
+            printf '%s  %s\n' "$digest" "$file" | sha256sum --strict -c -
+          done <ci/inputs.tsv
+      - name: Prepare the signer and runtime images
+        run: |
+          docker build -t vtium-rpm-fedora:local - <ci/Fedora
+          if [[ $DISTRO == fedora ]]; then
+            docker build -t "$FEDORA_BUILDER" - <ci/Fedora.console
+            docker build -t "$FEDORA_CLIENT" - <ci/Fedora.runtime
+          else
+            docker tag vtium-rpm-fedora:local "$FEDORA_BUILDER"
+            docker build -t vtium-rpm-tumbleweed:local - <ci/Tumbleweed
+            docker build -t "$SUSE_BUILDER" - <ci/Tumbleweed.console
+            docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
+          fi
+      - name: Verify inputs and run the offline build and client trial
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci/rehearse-console "$DISTRO" "$RUNNER_TEMP/vtium" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"
+          cat "$RUNNER_TEMP/rpm/images"
