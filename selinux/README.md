@@ -1,23 +1,24 @@
-# Console login under SELinux on Fedora
+# Console login under SELinux on Fedora and Tumbleweed
 
-The Fedora builder compiles [the policy](vtium.te) with the distribution’s headers. The console RPM includes the module. The separate terminfo package leaves the policy alone. [Proposed ADR-1527](https://github.com/vtium/vtium/blob/4758faca1/docs/architecture/project/ADR-1527-the-fedora-packager-confines-console-login-with-selinux.md) records the boundary.
+Each builder compiles [the policy](vtium.te) with the distribution’s headers. The console RPM includes the module. The separate terminfo package leaves the policy alone. [Proposed ADR-1527](https://github.com/vtium/vtium/blob/4758faca1/docs/architecture/project/ADR-1527-the-fedora-packager-confines-console-login-with-selinux.md) records the Fedora boundary. The [Tumbleweed trial](../CONSOLE.md#tumbleweed-login-under-selinux) checks the same rules on a rolling release.
 
 ## Which processes change context
 
 The [RPM recipe](../vtium.spec) and [file contexts](vtium.fc) work together. The systemd console units start `/usr/libexec/vtium/vtium` in `vtium_t`. The administrator command and the emergency getty unit use `/usr/bin/vtium`. Both files contain the same bytes. A hard link would give them the same label and prevent the recovery command from querying systemd. Fedora’s duplicate finder runs only on the data directory in this recipe.
 
-The RPM installs the targeted policy at priority 200. On an active SELinux system it checks the labels on the service, workers, and units before enabling the console. The service hands authentication to Fedora’s `local_login_t`. The user’s SELinux mapping determines the shell context.
+The RPM installs the targeted policy at priority 200. On an active SELinux system it checks the labels on the service, workers, and units before enabling the console. The service hands authentication to the distribution’s `local_login_t`. The user’s SELinux mapping determines the shell context.
 
 One rule affects the whole `init_t` domain. It allows reading and writing PTY masters that systemd receives in its descriptor store. The rule grants no permission to open the device. The module adds no permissive domain or audit suppression.
 
 ## Who controls the display
 
-The direct console follows Fedora’s SELinux policy for kmscon. We inspected the installed `kmscon` module on each test image. Both allow `kmscon_t` to use `sys_admin` and `sys_tty_config`.
+The direct console follows Fedora’s SELinux policy for kmscon. We inspected the installed `kmscon` module on each test image. All three allow `kmscon_t` to use `sys_admin` and `sys_tty_config`.
 
 | Guest | Installed `selinux-policy-targeted` | Console before the trial |
 | --- | --- | --- |
 | Fedora 44 | `43.3-1.fc44` | getty |
 | Fedora 45 | `45.23-1.fc45` | kmscon |
+| Tumbleweed 20261219 | `20261215-1.1` | getty |
 
 To repeat the comparison, run these commands as root in a disposable guest. The extraction writes a copy of the installed policy in a temporary directory.
 
@@ -41,13 +42,13 @@ A separate experiment could ask [logind for a device](https://www.freedesktop.or
 
 The [guest test](../ci/native/packages) requires enforcement on each boot. It checks the service label, the login process, its parent broker, and the tester’s shell. The pinned images map the tester to `unconfined_t`. The drawing and session workers must have empty permitted, effective, and bounding capability sets with NoNewPrivs enabled. The guest checks for a stored descriptor and exercises the getty fallback on a free VT while the policy is installed.
 
-A shell alone could be the recovery getty. The clean guest switches back to VT 1 and returns to VT 3. It checks the active broker against the virtio card’s DRM client table at both steps.
+A shell alone could be the recovery getty. The clean guest visits VTs 1, 2, 4, 5 and 6 and returns to VT 3. It checks the active broker against the virtio card’s DRM client table after every switch.
 
 ## Remove the trial from a guest
 
 The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes both RPMs, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT.
 
-The [offline test](../ci/test-policy-removal) runs the installed scriptlets with simulated service changes. On a running Fedora system, a failed disable or a new `vtium_t` process during disable stops the erase. If the final check detects a late start after the files are gone, the RPM leaves the module loaded. These checks sample the process list. They cannot prevent a concurrent manual start.
+The [offline test](../ci/test-policy-removal) runs the installed scriptlets with simulated service changes. On a running systemd system, a failed disable or a new `vtium_t` process during disable stops the erase. If the final check detects a late start after the files are gone, the RPM leaves the module loaded. These checks sample the process list. They cannot prevent a concurrent manual start.
 
 Keep the recovery connection open. Check the remaining state before retrying.
 

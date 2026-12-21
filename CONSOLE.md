@@ -1,6 +1,6 @@
 # Test VTium console RPMs
 
-**Keep the console RPMs in disposable guests.** Fedora has a trial SELinux policy for direct console login. Tumbleweed still blocks the login shell under enforcement. Keep a separate recovery connection available.
+**Keep the console RPMs in disposable guests.** Fedora and Tumbleweed build the trial SELinux policy against their own headers. Keep a separate recovery connection available.
 
 This local trial uses Fedora 44 and openSUSE Tumbleweed on x86_64. It builds the console and its matching terminfo package twice from vtium 0.1.0-alpha.17. Revision 1 supplies the starting point for an upgrade to revision 2. Both contain the same upstream release. Keep these test packages and their disposable keys away from production systems.
 
@@ -89,13 +89,17 @@ rpm -q --whatprovides vtium-console
 
 ## Tumbleweed login under SELinux
 
-The [pinned snapshot](ci/native/images.sha256) from 19 December 2026 uses `selinux-policy-targeted-20261215-1.1` and RPM 4.20.1. Its installed kmscon module permits `sys_admin` and `sys_tty_config` in `kmscon_t`. The Fedora module is absent from the Tumbleweed RPM.
+The [pinned snapshot](ci/native/images.sha256) from 19 December 2026 uses `selinux-policy-targeted-20261215-1.1` and RPM 4.20.1. Its installed kmscon module permits `sys_admin` and `sys_tty_config` in `kmscon_t`. The Tumbleweed builder compiles the [shared source](selinux/vtium.te) against its own headers. The RPM uses `selinux-tools` and `procps` where Fedora uses `libselinux-utils` and `procps-ng`. The terminfo package remains separate. [Proposed ADR-1528](https://github.com/vtium/vtium/blob/e798a6d42be16507cab1aca2a36908dc66dea569/docs/architecture/project/ADR-1528-the-tumbleweed-console-rpm-builds-and-tests-its-own-selinux-module.md) records the decision.
 
-In the full trial the guest accepted the password. SELinux then denied the transition from `unconfined_service_t` to the tester’s `unconfined_t` when login executed Bash. It also denied systemd in `init_t` read and write access to `ptmx_t`. Check these separately when testing a Tumbleweed policy. Keep enforcement on and verify a real shell and descriptor storage before advertising the console RPM.
+Before the module, login accepted the password but could not transition from `unconfined_service_t` to the tester’s `unconfined_t` when it executed Bash. Systemd in `init_t` also lacked read and write access to `ptmx_t`. The [policy guide](selinux/README.md) explains the service entry point, the login domain, the scope of the descriptor rule and the removal procedure.
+
+A trial without `sys_admin` reached a shell once. On another boot the kernel activated tty3 while the DRM client table showed no master. The broker reported a busy device and the audit log recorded repeated capability denials. With the permission in place, the same upstream version passed seven boots on fresh overlays. The console and shell kept their process IDs during upgrade. Three extra boots checked ownership on all six VTs.
+
+The permission applies throughout `vtium_t` wherever a process already holds that capability. Keep the worker capability checks in the guest test. The audit log still records denials for some file access checks, signalling and kernel messages. Review those operations separately. Keep enforcement on when repeating the trial after a snapshot change.
 
 ## Limits of the trial
 
-The Fedora guests exercise direct mode with CPU drawing. The [policy notes](selinux/README.md#what-remains-unverified) describe the remaining denials.
+The guests exercise direct mode with CPU drawing. The [policy notes](selinux/README.md#what-remains-unverified) describe the remaining denials.
 
 For an independent recovery test, pass `--recovery` before the distribution name and choose a new output directory. This test installs the packages, reboots, removes them, and checks that a user can start a shell through getty on tty1 after another reboot. The three recovery boots do not count as a full trial.
 

@@ -8,11 +8,9 @@ fi
 
 # Fail before enabling another phase if a generic service label or an
 # unconfined login happens to produce a working shell.
-fedora=false
+test "$(getenforce)" = Enforcing
 if [[ $(cat target) == fedora* ]]; then
     grep -Eq '^ID="?fedora"?$' /etc/os-release
-    fedora=true
-    test "$(getenforce)" = Enforcing
     if [[ $(cat target) == fedora45-getty ]]; then
         grep -Fxq 'VERSION_ID=45' /etc/os-release
         # The stock Fedora 45 cloud image assigns the VTs to kmscon.
@@ -27,10 +25,14 @@ if [[ $(cat target) == fedora* ]]; then
     else
         grep -Fxq 'VERSION_ID=44' /etc/os-release
     fi
-    if [[ $(cat phase) == getty ]]; then
-        modules=$(semodule -l)
-        if grep -Eq '^vtium([[:space:]]|$)' <<<"$modules"; then exit 1; fi
-    fi
+elif [[ $(cat target) == tumbleweed ]]; then
+    grep -Eq '^ID="?opensuse-tumbleweed"?$' /etc/os-release
+else
+    exit 1
+fi
+if [[ $(cat phase) == getty ]]; then
+    modules=$(semodule -l)
+    if grep -Eq '^vtium([[:space:]]|$)' <<<"$modules"; then exit 1; fi
 fi
 
 check_label() {
@@ -64,7 +66,7 @@ install_pair() {
     rpm -Uv /run/a18/*.rpm
 }
 expect_pair() {
-    if $fedora; then check_policy; fi
+    check_policy
     local pkg
     for pkg in vtium vtium-terminfo; do
         test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$pkg")" = "$1"
@@ -73,24 +75,20 @@ expect_pair() {
     infocmp -x xterm-vtium >/dev/null
 }
 remove_pair() {
-    if $fedora; then
-        # These guests reboot into the remove phase with no user sessions.
-        # First prove that the RPM refuses to unload a live domain.
-        if [[ $(cat guest) == upgrade ]] || systemctl is-active --quiet vtium@tty3.service; then
-            systemctl is-active vtium@tty3.service
-            if rpm -e vtium > /run/a18/refused 2>&1; then exit 1; fi
-            grep -F 'Stop the VTium consoles' /run/a18/refused
-            systemctl is-active vtium@tty3.service
-        fi
-        systemctl stop 'vtium@tty*.service'
-        rpm --version
-        rpm -q --whatprovides vtium-console --qf '%{NAME}\n' | grep -Fx vtium
+    # These guests reboot into the remove phase with no user sessions.
+    # First prove that the RPM refuses to unload a live domain.
+    if [[ $(cat guest) == upgrade ]] || systemctl is-active --quiet vtium@tty3.service; then
+        systemctl is-active vtium@tty3.service
+        if rpm -e vtium > /run/a18/refused 2>&1; then exit 1; fi
+        grep -F 'Stop the VTium consoles' /run/a18/refused
+        systemctl is-active vtium@tty3.service
     fi
+    systemctl stop 'vtium@tty*.service'
+    rpm --version
+    rpm -q --whatprovides vtium-console --qf '%{NAME}\n' | grep -Fx vtium
     rpm -ev vtium vtium-terminfo
-    if $fedora; then
-        test ! -e /usr/libexec/vtium/vtium
-        test ! -e /usr/share/selinux/packages/vtium.pp
-    fi
+    test ! -e /usr/libexec/vtium/vtium
+    test ! -e /usr/share/selinux/packages/vtium.pp
     test ! -e /usr/bin/vtium
     test ! -e /usr/share/terminfo/x/xterm-vtium
 }
@@ -128,7 +126,6 @@ check_worker() {
 # The guided guest has one tester. Check the shell that made the proof
 # file and its parent, rather than accepting any login on another VT.
 check_session() {
-    $fedora || return 0
     [[ $(cat phase) != getty ]] || return 0
     local shell login broker
     shell=$(pgrep -u tester -x bash)
@@ -146,8 +143,10 @@ check_session() {
     check_worker "$broker" vtium
     check_worker "$broker" vtium-session
     if [[ $(cat guest) == clean ]]; then
-        check_display 1
-        check_display 3
+        # A new broker may open the card while another VT owns it.
+        # Check every broker and return to the tester’s shell on tty3.
+        local vt
+        for vt in 1 2 4 5 6 3; do check_display "$vt"; done
         # Start the actual fallback on an unused VT, while the package and
         # its policy are still installed. The direct units use tty1 to tty6.
         ! systemctl is-active --quiet getty@tty8.service || return 1

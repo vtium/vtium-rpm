@@ -1,6 +1,6 @@
 # VTium RPM packages
 
-**Keep the console RPMs in disposable guests.** Fedora has a trial SELinux policy for direct console login. Tumbleweed still blocks the login shell under enforcement. Keep a separate recovery connection available.
+**Keep the console RPMs in disposable guests.** Fedora and Tumbleweed build the trial SELinux policy against their own headers. Keep a separate recovery connection available.
 
 This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. When you use SSH from [vtium](https://github.com/vtium/vtium), the remote machine needs a description of your terminal. This package supplies `xterm-vtium` and its alias `vtium`. Installing it alone leaves the login console unchanged.
 
@@ -12,7 +12,7 @@ This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. W
 | --- | --- |
 | Fedora 44 | The console RPM installs a [targeted SELinux module](selinux/README.md). The guide explains VT switching, login and safe removal. |
 | Fedora 45 | The [compatibility trial](CONSOLE.md#fedora-45-compatibility-check) uses the Fedora 44 RPMs. The stock image assigns the consoles to kmscon. |
-| openSUSE Tumbleweed | The recipe omits the Fedora module. [The guest test](CONSOLE.md#tumbleweed-login-under-selinux) still needs to pass login under enforcement. |
+| openSUSE Tumbleweed | The [enforcing guest](CONSOLE.md#tumbleweed-login-under-selinux) exercises login, display handoff, upgrade and recovery on a pinned snapshot. |
 
 ## Verify the release inputs
 
