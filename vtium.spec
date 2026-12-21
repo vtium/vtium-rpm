@@ -20,7 +20,7 @@ Source7:        vtium.fc
 BuildRequires:  selinux-policy-devel checkpolicy
 Requires:       selinux-policy-targeted
 Requires(post): policycoreutils libselinux-utils
-Requires(postun): policycoreutils libselinux-utils
+Requires(postun): policycoreutils libselinux-utils procps-ng
 Requires(preun):  procps-ng libselinux-utils
 %endif
 Summary:        Terminal emulator for the Linux console
@@ -168,25 +168,46 @@ if [ "$1" -eq 0 ]; then
 %if ! 0%{?suse_version}
     # Removing the domain invalidates the contexts of running processes.
     # The administrator chooses when it is safe to stop existing sessions.
-    if selinuxenabled; then
-        contexts=$(ps -e -o label=) || exit 1
-        case "$contexts" in
-            *:vtium_t:*)
-                echo 'Stop the VTium consoles from a recovery login before removing the SELinux policy.' >&2
-                exit 1 ;;
-        esac
-    fi
+    require_idle() {
+        if selinuxenabled; then
+            contexts=$(ps -e -o label=) || exit 1
+            case "$contexts" in
+                *:vtium_t:*)
+                    echo 'Stop the VTium consoles from a recovery login before removing the SELinux policy.' >&2
+                    exit 1 ;;
+            esac
+        fi
+    }
+    require_idle
 %endif
     providers=$(rpm -q --whatprovides vtium-console --qf '%%{NAME}\n') || exit 1
     if [ "$providers" = vtium ]; then
+%if 0%{?suse_version}
         vtium console disable --all || echo 'Check the getty links under /etc/systemd/system before rebooting.'
+%else
+        if [ -d /run/systemd/system ]; then
+            vtium console disable --all || exit 1
+        fi
+%endif
     fi
+%if ! 0%{?suse_version}
+    # An activation may have raced the change to the getty links.
+    require_idle
+%endif
 fi
 
 %if ! 0%{?suse_version}
 %postun
 if [ "$1" -eq 0 ]; then
     if selinuxenabled; then
+        # The files have gone. Keep the module if a console started in
+        # the interval between the two scriptlets.
+        contexts=$(ps -e -o label=) || exit 1
+        case "$contexts" in
+            *:vtium_t:*)
+                echo 'VTium started during removal. Keeping its SELinux policy active.' >&2
+                exit 1 ;;
+        esac
         semodule -s targeted -X 200 -r vtium || exit 1
         for dir in /run/vtium /var/cache/vtium; do
             if [ -d "$dir" ]; then restorecon -R "$dir" || exit 1; fi

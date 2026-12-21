@@ -81,6 +81,7 @@ check_pair() {
 }
 "${install[@]}"
 check_pair 1
+if [[ $suffix == fc44 ]]; then /recipe/ci/test-policy-removal; fi
 rpm -V vtium vtium-terminfo
 echo '# keep my edits' >>/etc/vtium/vtium.conf.example
 "${upgrade[@]}"

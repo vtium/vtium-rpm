@@ -1,0 +1,48 @@
+#!/bin/bash
+# Run the installed package's actual scriptlets with stub commands. Only the
+# disposable DNF test client has this script and the simulated systemd tree.
+set -eu
+test -f /.dockerenv
+test ! -e /run/systemd/system
+work=$(mktemp -d)
+cd "$work"
+command rpm -q --qf '%{PREUN}' vtium >pre
+command rpm -q --qf '%{POSTUN}' vtium >post
+mkdir -p /run/systemd/system
+trap 'rmdir /run/systemd/system' EXIT
+
+# Start a service at each point where an administrator could switch VTs.
+# Use a file because the scriptlets read the process list in a subshell.
+ps() {
+    if test -e active; then echo system_u:system_r:vtium_t:s0; fi
+    return 0
+}
+selinuxenabled() { return 0; }
+rpm() { echo vtium; }
+vtium() {
+    echo "$*" >>actions
+    case "$scenario" in
+        disable-fails) return 1 ;;
+        switching) touch active ;;
+    esac
+}
+semodule() { echo unload >>actions; }
+restorecon() { :; }
+export -f ps selinuxenabled rpm vtium semodule restorecon
+export scenario
+for scenario in disable-fails switching late; do
+    : >actions
+    if [[ $scenario == late ]]; then
+        touch active
+        stage=post
+    else
+        stage=pre
+    fi
+    if bash "$stage" 0; then
+        echo "Removal continued during $scenario" >&2
+        exit 1
+    fi
+    if grep -Fxq unload actions; then exit 1; fi
+    if [[ $stage == pre ]]; then grep -Fxq "console disable --all" actions; fi
+    echo "Refused removal during $scenario"
+done

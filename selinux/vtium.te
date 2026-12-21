@@ -18,6 +18,11 @@ allow vtium_t vtium_pty_t:chr_file { rw_chr_file_perms setattr };
 term_use_ptmx(vtium_t)
 term_use_unallocated_ttys(vtium_t)
 
+# DRM checks CAP_SYS_ADMIN when a VT first takes master on a file
+# opened while another VT owned the card (drm_master_check_perm).
+# The broker retains that Linux capability. The workers drop it.
+allow vtium_t self:capability sys_admin;
+
 # The broker sends systemd an open PTY master for its descriptor store.
 # This rule covers init_t system-wide. It grants no open on the device.
 gen_require(`

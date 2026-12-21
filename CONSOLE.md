@@ -61,19 +61,7 @@ Use a fresh output directory per run. The seed boot installs runtime dependencie
 
 ## Fedora login under SELinux
 
-The Fedora builder compiles [the policy](selinux/vtium.te) with the distribution’s headers. The console RPM includes the module. The separate terminfo package leaves the policy alone. [Proposed ADR-1527](https://github.com/vtium/vtium/blob/235a2fd06/docs/architecture/project/ADR-1527-the-fedora-packager-confines-console-login-with-selinux.md) records the boundary.
-
-The systemd console units start `/usr/libexec/vtium/vtium` in `vtium_t`. The administrator command and the emergency getty unit use `/usr/bin/vtium`. Both files contain the same bytes. A hard link would give them the same label and prevent the recovery command from querying systemd. Fedora’s duplicate finder runs only on the data directory in this recipe.
-
-The RPM installs the targeted policy at priority 200. On an active SELinux system it checks the labels on the service, workers, and units before enabling the console. The service hands authentication to Fedora’s `local_login_t`. The user’s SELinux mapping determines the shell context.
-
-One rule affects the whole `init_t` domain. It allows reading and writing PTY masters that systemd receives in its descriptor store. The rule grants no permission to open the device. The module adds no permissive domain or audit suppression.
-
-### What the guest checks
-
-The test requires enforcement on each boot. It checks the service label, the login process, its parent broker, and the tester’s shell. The pinned images map the tester to `unconfined_t`. The drawing and session workers must have empty permitted, effective, and bounding capability sets with NoNewPrivs enabled. The guest checks for a stored descriptor and exercises the getty fallback on a free VT while the policy is installed.
-
-The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes both RPMs, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT.
+Read the [Fedora policy and recovery notes](selinux/README.md) before the trial. They cover the comparison with Fedora’s kmscon policy, the scope of the broker’s capabilities and how to check a removal that stopped partway through.
 
 ### Fedora 45 compatibility check
 
@@ -86,11 +74,9 @@ ci/test-native fedora45-getty "$upstream" "$images/Fedora-Cloud-Base-Generic-45-
     "$work/fedora/trial/repository" "$work/boot-fedora45"
 ```
 
-### Limits of the trial
+## Limits of the trial
 
-**Direct VT switching remains under review.** Both Fedora guests reached login, but repeated runs sometimes left VT 3 without DRM master. The getty fallback can then appear in its place. The clean guest switches back to VT 1 and returns to VT 3. It checks the active broker against the virtio card’s DRM client table at both steps.
-
-These tests cover direct mode in a virtual machine. The guest used CPU drawing. In particular, SELinux denied executable memory for the software GPU driver. The policy also leaves access to kernel messages and some shader cache operations restricted. Keep the audit logs for review. The trial leaves hardware acceleration, seat mode, and other user mappings open.
+The Fedora guests exercise direct mode with CPU drawing. The [policy notes](selinux/README.md#what-remains-unverified) describe the remaining denials.
 
 The Fedora recipe leaves Tumbleweed’s policy unchanged. Its enforcing guest denies the transition to the shell after authentication. Keep the Tumbleweed console RPM out of installation instructions until the corresponding guest passes.
 

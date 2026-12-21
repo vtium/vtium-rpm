@@ -6,6 +6,14 @@ This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. W
 
 **This is a local rehearsal.** No public RPM repository or production key is available here. The [console trial](CONSOLE.md) adds a paired build and guest tests. The [packaging plan](https://github.com/vtium/vtium/issues/349) tracks publication.
 
+## Distribution differences
+
+| Target | Console trial |
+| --- | --- |
+| Fedora 44 | The console RPM installs a [targeted SELinux module](selinux/README.md). The guide explains VT switching, login and safe removal. |
+| Fedora 45 | The [compatibility trial](CONSOLE.md#fedora-45-compatibility-check) uses the Fedora 44 RPMs. The stock image assigns the consoles to kmscon. |
+| openSUSE Tumbleweed | The recipe omits the Fedora module. [The guest test](CONSOLE.md#limits-of-the-trial) still needs to pass login under enforcement. |
+
 ## Verify the release inputs
 
 Use Bash, Git with SSH signing support, GNU coreutils, Docker on Linux, and a GitHub CLI that supports `gh attestation verify`. Start in this repository with a trusted copy of the recipe. Check the signing key in [ci/allowed_signers](ci/allowed_signers) against the maintainer's key through a separate trusted channel.
