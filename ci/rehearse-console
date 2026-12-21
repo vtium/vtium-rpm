@@ -22,6 +22,6 @@ printf 'builder %s\nclient %s\nsigner %s\n' "$builder" "$client" "$signer" >"$ou
 mkdir "$out/build"
 docker run --rm --network none --pull=never --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$ci:/recipe/ci:ro" -v "$ci/../vtium.spec:/recipe/vtium.spec:ro" \
-    -v "$inputs:/input:ro" -v "$out/build:/work" "$builder" /recipe/ci/build-console
+    -v "$ci/../selinux:/recipe/selinux:ro" -v "$inputs:/input:ro" -v "$out/build:/work" "$builder" /recipe/ci/build-console
 FEDORA_BUILDER="$signer" FEDORA_CLIENT="$client" SUSE_CLIENT="$client" \
     "$ci/test-console" "$1" "$out/build/RPMS" "$out/trial"

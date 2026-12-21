@@ -7,14 +7,16 @@ if [[ ${1-} == --recovery ]]; then
     shift
 fi
 if [[ $# != 5 ]]; then
-    echo 'usage: ci/test-native [--recovery] fedora|tumbleweed VTIUM_CLONE IMAGE REPOSITORY NEW_DIRECTORY' >&2
+    echo 'usage: ci/test-native [--recovery] fedora|fedora45-getty|tumbleweed VTIUM_CLONE IMAGE REPOSITORY NEW_DIRECTORY' >&2
     exit 2
 fi
 ci=$(dirname "$(realpath "$0")")
 image=$(realpath -e "$3")
 repo=$(realpath -e "$4")
+adapter=$1
 case "$1" in
     fedora) suffix=fc44; image_line=1;;
+    fedora45-getty) adapter=fedora; suffix=fc44; image_line=3;;
     tumbleweed) suffix=tw; image_line=2;;
     *) exit 2;;
 esac
@@ -41,7 +43,10 @@ done
 mkdir "$dir/seed"
 base=$dir/seed/base.qcow2
 qemu-img create -f qcow2 -F qcow2 -b "$image" "$base" 12G
-python3 "$tools/qemu.py" seed "$dir/seed" "$base" "$ci/native/$1"
+python3 "$tools/qemu.py" seed "$dir/seed" "$base" "$ci/native/$adapter"
+# Add the adapter's domain checks after the pinned probe sees shell input.
+test "$(grep -c '^    echo A18-SHELL$' "$tools/check")" = 1
+sed -i '/^    echo A18-SHELL$/i\    check_session' "$tools/check"
 guests=(clean upgrade)
 if $recovery; then guests=(clean); fi
 for guest in "${guests[@]}"; do
@@ -57,6 +62,7 @@ for guest in "${guests[@]}"; do
         disc=$work/disc
         mkdir -p "$disc"
         echo "$run-$guest" >"$disc/runid"
+        echo "$1" >"$disc/target"
         echo "$guest" >"$disc/guest"
         echo "$phase" >"$disc/phase"
         echo "$previous" >"$disc/previous"

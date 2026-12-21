@@ -4,6 +4,7 @@ set -euo pipefail
 [[ -f /.dockerenv && $UID != 0 ]]
 mkdir -p /work/SOURCES
 cd /work/SOURCES
+cp /recipe/selinux/vtium.{te,fc} .
 while IFS=$'\t' read -r name digest _; do
     cp "/input/$name" .
     printf '%s  %s\n' "$digest" "$name" | sha256sum --strict -c -

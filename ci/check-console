@@ -65,6 +65,11 @@ check_pair() {
         rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg" | grep -Fx "0.1.0~alpha.17-$1.$suffix"
     done
     for user in vtium vtium-session vtium-image; do id "$user"; done
+    if [[ $suffix == fc44 ]]; then
+        cmp /usr/bin/vtium /usr/libexec/vtium/vtium
+        [[ ! /usr/bin/vtium -ef /usr/libexec/vtium/vtium ]]
+        semodule -l | grep -E '^vtium([[:space:]]|$)'
+    fi
     vtium --version | grep -Fx 'vtium 0.1.0-alpha.17'
     vtium check-config
     infocmp -x xterm-vtium >/dev/null
@@ -84,4 +89,9 @@ grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example
 "${remove[@]}"
 [[ ! -e /usr/bin/vtium && ! -e /usr/share/terminfo/x/xterm-vtium ]]
 grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example.rpmsave
+if [[ $suffix == fc44 ]]; then
+    semodule -l > /tmp/modules
+    if grep -E '^vtium([[:space:]]|$)' /tmp/modules; then exit 1; fi
+    [[ ! -e /usr/libexec/vtium/vtium ]]
+fi
 echo 'Both signed revisions passed.'

@@ -12,6 +12,16 @@ BuildRequires:  ncurses-devel
 Release:        %{revision}%{?dist}
 BuildRequires:  ncurses
 Requires:       systemd-pam
+# Identical program bytes must have separate SELinux labels. Only
+# deduplicate data files, since the build root lacks the new policy.
+%define linkdupes_paths %{buildroot}%{_datadir}
+Source6:        vtium.te
+Source7:        vtium.fc
+BuildRequires:  selinux-policy-devel checkpolicy
+Requires:       selinux-policy-targeted
+Requires(post): policycoreutils libselinux-utils
+Requires(postun): policycoreutils libselinux-utils
+Requires(preun):  procps-ng libselinux-utils
 %endif
 Summary:        Terminal emulator for the Linux console
 License:        MIT
@@ -51,6 +61,11 @@ install -Dm644 -t "$XDG_CACHE_HOME/vtium/fonts" %{SOURCE3}
 install -Dm644 -t "$XDG_CACHE_HOME/vtium/cullet-mono" %{SOURCE4} %{SOURCE5}
 
 %build
+%if ! 0%{?suse_version}
+mkdir policy
+cp %{SOURCE6} %{SOURCE7} policy/
+make -C policy -f /usr/share/selinux/devel/Makefile vtium.pp
+%endif
 # Use upstream Cargo profiles. Fedora overrides minspec with opt-level=3.
 export RUSTFLAGS="--remap-path-prefix=$PWD=/usr/src/vtium-%{upstream}"
 make %{settings} install-build
@@ -78,18 +93,67 @@ else
 fi
 
 %install
+%if ! 0%{?suse_version}
+install -Dm644 policy/vtium.pp %{buildroot}%{_datadir}/selinux/packages/vtium.pp
+%endif
 export RUSTFLAGS="--remap-path-prefix=$PWD=/usr/src/vtium-%{upstream}"
 make %{settings} install DESTDIR=%{buildroot} PKGNAME=vtium
 make install-terminfo PREFIX=/usr DESTDIR=%{buildroot} PKGNAME=vtium-terminfo
 install -Dm644 -t %{buildroot}/usr/share/doc/vtium %{SOURCE2}
 
+%if ! 0%{?suse_version}
+# The service has a separate inode and entry label. Administrator commands
+# and the emergency getty helper must retain their own caller's permissions.
+install -Dm755 %{buildroot}/usr/bin/vtium %{buildroot}/usr/libexec/vtium/vtium
+for unit in vtium vtium-seat vtium-seat-split; do
+    file=%{buildroot}/usr/lib/systemd/system/$unit@.service
+    sed -i 's|^ExecStart=/usr/bin/vtium |ExecStart=/usr/libexec/vtium/vtium |' "$file"
+    grep -q '^ExecStart=/usr/libexec/vtium/vtium ' "$file" || exit 1
+done
+%endif
+
 %check
+%if ! 0%{?suse_version}
+cmp %{buildroot}/usr/bin/vtium %{buildroot}/usr/libexec/vtium/vtium
+if [ %{buildroot}/usr/bin/vtium -ef %{buildroot}/usr/libexec/vtium/vtium ]; then exit 1; fi
+%endif
 %{buildroot}/usr/bin/vtium --version | grep -Fx 'vtium %{upstream}'
 for name in xterm-vtium vtium; do
     infocmp -A %{buildroot}/usr/share/terminfo -x "$name" | grep -F 'xterm-vtium|vtium|'
 done
 
 %post
+%if ! 0%{?suse_version}
+# Install into the targeted store before changing any getty links. A
+# container can populate an offline store but cannot load kernel policy.
+module=%{_datadir}/selinux/packages/vtium.pp
+if selinuxenabled; then
+    if ! grep -Eq '^SELINUXTYPE=targeted$' /etc/selinux/config; then
+        echo 'The Fedora console trial requires targeted policy.' >&2
+        exit 1
+    fi
+    semodule -s targeted -X 200 -i "$module" || exit 1
+    check_type() {
+        restorecon "$1" && matchpathcon -V "$1" || return 1
+        case "$(stat -c %%C "$1")" in
+            *:object_r:"$2":*) ;;
+            *) echo "Check the SELinux label on $1 before enabling the console." >&2; return 1 ;;
+        esac
+    }
+    check_type /usr/libexec/vtium/vtium vtium_exec_t || exit 1
+    for file in /usr/bin/vtium-font-helper /usr/bin/vtium-image; do
+        check_type "$file" vtium_worker_exec_t || exit 1
+    done
+    for file in /usr/lib/systemd/system/vtium*.service; do
+        check_type "$file" vtium_service_t || exit 1
+    done
+    for dir in /run/vtium /var/cache/vtium; do
+        if [ -d "$dir" ]; then restorecon -R "$dir" || exit 1; fi
+    done
+else
+    semodule -n -s targeted -X 200 -i "$module" || exit 1
+fi
+%endif
 systemd-sysusers /usr/lib/sysusers.d/vtium-image.conf /usr/lib/sysusers.d/vtium-split.conf || exit 1
 if [ "$1" -eq 1 ]; then
     vtium console enable --direct --all || echo 'To claim free VTs later, run vtium console enable --direct --all as root.'
@@ -101,13 +165,43 @@ fi
 %preun
 # A replacement console can already own the same VTs at this point.
 if [ "$1" -eq 0 ]; then
+%if ! 0%{?suse_version}
+    # Removing the domain invalidates the contexts of running processes.
+    # The administrator chooses when it is safe to stop existing sessions.
+    if selinuxenabled; then
+        contexts=$(ps -e -o label=) || exit 1
+        case "$contexts" in
+            *:vtium_t:*)
+                echo 'Stop the VTium consoles from a recovery login before removing the SELinux policy.' >&2
+                exit 1 ;;
+        esac
+    fi
+%endif
     providers=$(rpm -q --whatprovides vtium-console --qf '%%{NAME}\n') || exit 1
     if [ "$providers" = vtium ]; then
         vtium console disable --all || echo 'Check the getty links under /etc/systemd/system before rebooting.'
     fi
 fi
 
+%if ! 0%{?suse_version}
+%postun
+if [ "$1" -eq 0 ]; then
+    if selinuxenabled; then
+        semodule -s targeted -X 200 -r vtium || exit 1
+        for dir in /run/vtium /var/cache/vtium; do
+            if [ -d "$dir" ]; then restorecon -R "$dir" || exit 1; fi
+        done
+    else
+        semodule -n -s targeted -X 200 -r vtium || exit 1
+    fi
+fi
+%endif
+
 %files
+%if ! 0%{?suse_version}
+%{_datadir}/selinux/packages/vtium.pp
+/usr/libexec/vtium
+%endif
 %config(noreplace) /etc/pam.d/vtium
 %config(noreplace) /etc/vtium
 /usr/bin/vtium*

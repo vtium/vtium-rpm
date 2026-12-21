@@ -1,6 +1,6 @@
 # Test VTium console RPMs
 
-**Keep the console RPMs in disposable guests.** On Fedora 44 and Tumbleweed with SELinux enforcing, installation claims the free virtual terminals. After reboot, login authenticates the user but fails to start a shell. Installing these test packages on a real console can leave you without a login prompt.
+**Keep the console RPMs in disposable guests.** Fedora has a trial SELinux policy for direct console login. Tumbleweed still blocks the login shell under enforcement. Keep a separate recovery connection available.
 
 This local trial uses Fedora 44 and openSUSE Tumbleweed on x86_64. It builds the console and its matching terminfo package twice from vtium 0.1.0-alpha.17. Revision 1 supplies the starting point for an upgrade to revision 2. Both contain the same upstream release. Keep these test packages and their disposable keys away from production systems.
 
@@ -47,7 +47,7 @@ A separate container signs the RPMs and indexes with a disposable key. Fresh cli
 
 ## Boot the package pairs
 
-Use Linux with KVM, QEMU, xorriso, Python 3.11 or newer, and the full vtium checkout with the pinned guest tools. Set `images` to the folder where you keep the two images. Download the [Fedora Cloud image](https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/) and the [Tumbleweed cloud image](https://download.opensuse.org/tumbleweed/appliances/) named in [the image list](ci/native/images.sha256). Verify their signed checksums against the distribution keys. Tumbleweed rotates snapshots. A missing snapshot requires review of the new image and its checksum.
+Use Linux with KVM, QEMU, xorriso, Python 3.11 or newer, and the full vtium checkout with the pinned guest tools. Set `images` to the folder where you keep the two images. Download the [Fedora 44 Cloud image](https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/) and the [Tumbleweed cloud image](https://download.opensuse.org/tumbleweed/appliances/) named in [the image list](ci/native/images.sha256). Verify their signed checksums against the distribution keys. Tumbleweed rotates snapshots. A missing snapshot requires review of the new image and its checksum.
 
 ```sh
 git -C "$upstream" fetch origin feat/a18-native-vm
@@ -59,9 +59,38 @@ ci/test-native tumbleweed "$upstream" "$images/openSUSE-Tumbleweed-Minimal-VM.x8
 
 Use a fresh output directory per run. The seed boot installs runtime dependencies from the distribution. Keep the test disks private. They contain a local test account. The seven offline boots use the shared [tier 3 guest probes](https://github.com/vtium/vtium/tree/bc927bf05642c52a645110d52f870b7dfbdfba11/tools/tier3/native) and the RPM adapter. Inspect each boot's serial logs and screenshots. The standalone RPM trial leaves release approval, graphical login, and security policy review open.
 
-## Investigate a failed login
+## Fedora login under SELinux
 
-The clean guest installs the signed pair before booting into vtium. Read `clean/login/events.log` under the output directory. On both pinned images, SELinux denies a process transition from `unconfined_service_t` to `unconfined_t` when login launches `/usr/bin/bash`. The logs also show denials when systemd accesses `/dev/ptmx`. Keep enforcement on. The full trial stops here, so the live upgrade remains unverified.
+The Fedora builder compiles [the policy](selinux/vtium.te) with the distribution’s headers. The console RPM includes the module. The separate terminfo package leaves the policy alone. [Proposed ADR-1527](https://github.com/vtium/vtium/blob/235a2fd06/docs/architecture/project/ADR-1527-the-fedora-packager-confines-console-login-with-selinux.md) records the boundary.
+
+The systemd console units start `/usr/libexec/vtium/vtium` in `vtium_t`. The administrator command and the emergency getty unit use `/usr/bin/vtium`. Both files contain the same bytes. A hard link would give them the same label and prevent the recovery command from querying systemd. Fedora’s duplicate finder runs only on the data directory in this recipe.
+
+The RPM installs the targeted policy at priority 200. On an active SELinux system it checks the labels on the service, workers, and units before enabling the console. The service hands authentication to Fedora’s `local_login_t`. The user’s SELinux mapping determines the shell context.
+
+One rule affects the whole `init_t` domain. It allows reading and writing PTY masters that systemd receives in its descriptor store. The rule grants no permission to open the device. The module adds no permissive domain or audit suppression.
+
+### What the guest checks
+
+The test requires enforcement on each boot. It checks the service label, the login process, its parent broker, and the tester’s shell. The pinned images map the tester to `unconfined_t`. The guest checks for a stored descriptor and exercises the getty fallback on a free VT while the policy is installed.
+
+The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes both RPMs, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT.
+
+### Fedora 45 compatibility check
+
+Use the [Fedora 45 cloud image](https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/) after checking Fedora’s signed manifest. This test uses the Fedora 44 RPMs on Fedora 45. It does not produce a Fedora 45 build.
+
+The stock image selects kmscon. VTium refuses to take its VTs. In the disposable overlays only, `fedora45-getty` selects the getty template before the first installation. The RPM never disables kmscon.
+
+```sh
+ci/test-native fedora45-getty "$upstream" "$images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2" \
+    "$work/fedora/trial/repository" "$work/boot-fedora45"
+```
+
+### Limits of the trial
+
+These tests cover direct mode in a virtual machine. The guest used CPU drawing. In particular, SELinux denied executable memory for the software GPU driver. The policy also leaves access to kernel messages and some shader cache operations restricted. Keep the audit logs for review. The trial leaves hardware acceleration, seat mode, and other user mappings open.
+
+The Fedora recipe leaves Tumbleweed’s policy unchanged. Its enforcing guest denies the transition to the shell after authentication. Keep the Tumbleweed console RPM out of installation instructions until the corresponding guest passes.
 
 For an independent recovery test, pass `--recovery` before the distribution name and choose a new output directory. This test installs the packages, reboots, removes them, and checks that a user can start a shell through getty on tty1 after another reboot. The three recovery boots do not count as a full trial.
 
