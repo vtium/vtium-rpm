@@ -1,9 +1,10 @@
-%global upstream 0.1.0-alpha.17
+%{!?trial_alpha:%global trial_alpha 18}
+%global upstream 0.1.0-alpha.%{trial_alpha}
 %global debug_package %{nil}
 %global _build_id_links none
 %global settings PREFIX=/usr FEATURES="images logind gpu bidi libseat filters scroll-pan split session-processes" HWACCEL=on DISPLAY_BUFFERS=3 CARGO_BUILD_FLAGS=--frozen
 Name:           vtium
-Version:        0.1.0~alpha.17
+Version:        0.1.0~alpha.%{trial_alpha}
 %if 0%{?suse_version}
 Release:        %{revision}.tw
 BuildRequires:  ncurses-utils

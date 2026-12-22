@@ -1,6 +1,6 @@
-%global upstream 0.1.0-alpha.17
+%global upstream 0.1.0-alpha.18
 Name:           vtium-terminfo
-Version:        0.1.0~alpha.17
+Version:        0.1.0~alpha.18
 %if 0%{?suse_version}
 Release:        1.tw
 BuildRequires:  ncurses-utils
@@ -47,5 +47,8 @@ done
 %{_datadir}/terminfo/v/vtium
 
 %changelog
+* Mon Dec 21 2026 Aaron Bockelie <aaron@bockelie.com> - 0.1.0~alpha.18-1
+- Build the terminal entries from Alpha 18.
+
 * Sun Dec 20 2026 Aaron Bockelie <aaron@bockelie.com> - 0.1.0~alpha.17-1
 - Package the two terminfo names from the alpha 17 source release.

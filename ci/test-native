@@ -33,7 +33,7 @@ tools=$dir/tools/tier3/native
 python3 "$tools/qemu.py" image "$image" "$1" "$ci/native/images.sha256"
 run=$(cat /proc/sys/kernel/random/uuid)
 previous=0.1.0~alpha.17-1.$suffix
-candidate=0.1.0~alpha.17-2.$suffix
+candidate=0.1.0~alpha.18-1.$suffix
 printf '%s\n' "$run" "$1 $previous $candidate" "$pin" >"$dir/run"
 cp "$repo"/{test.asc,SHA256SUMS} "$dir/"
 for ver in "$previous" "$candidate"; do

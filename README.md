@@ -20,8 +20,8 @@ Use Bash, Git with SSH signing support, GNU coreutils, Docker on Linux, and a Gi
 
 ```sh
 work=$(mktemp -d)
-tag=v0.1.0-alpha.17
-src=vtium-0.1.0-alpha.17.tar.gz
+tag=v0.1.0-alpha.18
+src=vtium-0.1.0-alpha.18.tar.gz
 git clone --branch "$tag" --depth 1 https://github.com/vtium/vtium.git "$work/vtium"
 gh release download "$tag" -R vtium/vtium -p SHA256SUMS -p "$src" -D "$work"
 ci/verify "$work/vtium" "$work"

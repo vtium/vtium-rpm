@@ -13,8 +13,8 @@ esac
 mkdir "$3"
 out=$(realpath "$3")
 mkdir "$out"/{unsigned,repository,negative}
-for rev in 1 2; do
-    ver=0.1.0~alpha.17-$rev.$suffix
+for alpha in 17 18; do
+    ver=0.1.0~alpha.$alpha-1.$suffix
     cp "$2/x86_64/vtium-$ver.x86_64.rpm" "$2/noarch/vtium-terminfo-$ver.noarch.rpm" "$out/unsigned/"
 done
 (cd "$out/unsigned"; sha256sum ./*.rpm > SHA256SUMS)

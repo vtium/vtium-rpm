@@ -56,19 +56,19 @@ if [[ $2 != original ]]; then
 fi
 (cd /repo && sha256sum --strict -c SHA256SUMS)
 rpmkeys --checksig /repo/*.rpm
-cp /repo/vtium-0.*-2.*.rpm /tmp/broken.rpm
+cp "/repo/vtium-0.1.0~alpha.18-1.$suffix.x86_64.rpm" /tmp/broken.rpm
 printf damaged >>/tmp/broken.rpm
 if rpmkeys --checksig /tmp/broken.rpm; then exit 1; fi
 
 check_pair() {
     for pkg in vtium vtium-terminfo; do
-        rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg" | grep -Fx "0.1.0~alpha.17-$1.$suffix"
+        rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg" | grep -Fx "0.1.0~alpha.$1-1.$suffix"
     done
     for user in vtium vtium-session vtium-image; do id "$user"; done
     cmp /usr/bin/vtium /usr/libexec/vtium/vtium
     [[ ! /usr/bin/vtium -ef /usr/libexec/vtium/vtium ]]
     semodule -l | grep -E '^vtium([[:space:]]|$)'
-    vtium --version | grep -Fx 'vtium 0.1.0-alpha.17'
+    vtium --version | grep -Fx "vtium 0.1.0-alpha.$1"
     vtium check-config
     infocmp -x xterm-vtium >/dev/null
     test -x /usr/bin/login
@@ -78,12 +78,12 @@ check_pair() {
     if find /etc/systemd/system -lname '*vtium*' | grep .; then exit 1; fi
 }
 "${install[@]}"
-check_pair 1
+check_pair 17
 /recipe/ci/test-policy-removal
 rpm -V vtium vtium-terminfo
 echo '# keep my edits' >>/etc/vtium/vtium.conf.example
 "${upgrade[@]}"
-check_pair 2
+check_pair 18
 grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example
 "${remove[@]}"
 [[ ! -e /usr/bin/vtium && ! -e /usr/share/terminfo/x/xterm-vtium ]]

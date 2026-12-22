@@ -2,7 +2,7 @@
 
 **Keep the console RPMs in disposable guests.** Fedora and Tumbleweed build the trial SELinux policy against their own headers. Keep a separate recovery connection available.
 
-This local trial uses Fedora 44 and openSUSE Tumbleweed on x86_64. It builds the console and its matching terminfo package twice from vtium 0.1.0-alpha.17. Revision 1 supplies the starting point for an upgrade to revision 2. Both contain the same upstream release. Keep these test packages and their disposable keys away from production systems.
+This local trial uses Fedora 44 and openSUSE Tumbleweed on x86_64. It builds the console and terminfo packages once from each of two signed releases. The clients upgrade from Alpha 17 revision 1 to Alpha 18 revision 1. Keep these test packages and their disposable keys away from production systems.
 
 The [manual CI workflow](.github/workflows/console.yml) runs the build and client trials. It has read access only. No workflow publishes these packages. The VM trials run locally.
 
@@ -23,15 +23,17 @@ docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
 
 ## Build and install
 
-Use Bash from the repository root. Keep about 10 GiB free. The checkout in `upstream` must contain the signed release tag. Only the download and verification steps need network access.
+Use Bash from the repository root. Keep about 20 GiB free. The checkout in `upstream` must contain both signed release tags. Only the download and verification steps need network access.
 
 ```sh
 set -euo pipefail
 work=$(mktemp -d)
 upstream=$work/vtium
-git clone --depth 1 --branch v0.1.0-alpha.17 https://github.com/vtium/vtium.git "$upstream"
+git clone --depth 1 --branch v0.1.0-alpha.18 https://github.com/vtium/vtium.git "$upstream"
 mkdir "$work/inputs"
-gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -D "$work/inputs"
+git -C "$upstream" fetch --depth 1 origin tag v0.1.0-alpha.17
+gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -O "$work/inputs/SHA256SUMS.17"
+gh release download v0.1.0-alpha.18 --repo vtium/vtium -p SHA256SUMS -D "$work/inputs"
 while IFS=$'\t' read -r name hash url; do
     curl -fLsS --retry 3 "$url" -o "$work/inputs/$name"
     (cd "$work/inputs" && printf '%s  %s\n' "$hash" "$name" | sha256sum --strict -c -)
@@ -105,4 +107,4 @@ The guests exercise direct mode with CPU drawing. The [policy notes](selinux/REA
 
 For an independent recovery test, pass `--recovery` before the distribution name and choose a new output directory. This test installs the packages, reboots, removes them, and checks that a user can start a shell through getty on tty1 after another reboot. The three recovery boots do not count as a full trial.
 
-The first two revisions share an upstream version, so this trial leaves upgrades across upstream releases open.
+The upgrade starts with unpublished Alpha 17 packages. Both releases use the same trial policy and packaging scripts.

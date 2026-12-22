@@ -29,9 +29,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch v0.1.0-alpha.17 https://github.com/vtium/vtium.git "$RUNNER_TEMP/vtium"
+          git clone --depth 1 --branch v0.1.0-alpha.18 https://github.com/vtium/vtium.git "$RUNNER_TEMP/vtium"
           mkdir "$RUNNER_TEMP/inputs"
-          gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -D "$RUNNER_TEMP/inputs"
+          git -C "$RUNNER_TEMP/vtium" fetch --depth 1 origin tag v0.1.0-alpha.17
+          gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -O "$RUNNER_TEMP/inputs/SHA256SUMS.17"
+          gh release download v0.1.0-alpha.18 --repo vtium/vtium -p SHA256SUMS -D "$RUNNER_TEMP/inputs"
           while IFS=$'\t' read -r name digest url; do
             file="$RUNNER_TEMP/inputs/$name"
             curl --retry 3 --proto '=https' -fLsS "$url" -o "$file"
