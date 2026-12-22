@@ -1,6 +1,8 @@
 name: RPM console trial
 on:
   workflow_dispatch:
+  push:
+    branches: ['review/rpm-*']
 
 permissions:
   contents: read
@@ -57,3 +59,15 @@ jobs:
         run: |
           ci/rehearse-console "$DISTRO" "$RUNNER_TEMP/vtium" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"
           cat "$RUNNER_TEMP/rpm/images"
+
+      - name: Select the unsigned Alpha 18 pair after the client checks
+        run: |
+          ci/test-artifact
+          ci/artifact "$DISTRO" "$RUNNER_TEMP/rpm/trial/unsigned" "$RUNNER_TEMP/review"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-review-${{ matrix.distribution }}-alpha18-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

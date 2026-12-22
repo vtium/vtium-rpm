@@ -4,7 +4,9 @@
 
 This local trial uses Fedora 44 and openSUSE Tumbleweed on x86_64. It builds the console and terminfo packages once from each of two signed releases. The clients upgrade from Alpha 17 revision 1 to Alpha 18 revision 1. Keep these test packages and their disposable keys away from production systems.
 
-The [manual CI workflow](.github/workflows/console.yml) runs the build and client trials. It has read access only. No workflow publishes these packages. The VM trials run locally.
+The [CI workflow](.github/workflows/console.yml) runs on pushes to `review/rpm-*` branches and on manual dispatch. Each distribution uploads its unsigned Alpha 18 console and terminfo RPMs after its client checks pass. Open the run summary and download the corresponding `unsigned-review` artifact within 14 days. Extract the archive into an empty directory and run `sha256sum -c SHA256SUMS` there.
+
+The archive excludes the Alpha 17 packages, test signatures and repository keys. These are review builds for disposable guests. The VM and SELinux checks run separately. This workflow creates no release or package repository.
 
 The [public RPM key](ci/release.asc) has fingerprint `B379F20FDAE63904BBCA98459488D5B384A02A08`. The trials below use disposable keys. Keep the release key out of the trial keyrings.
 
