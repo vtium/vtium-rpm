@@ -1,0 +1,31 @@
+#!/bin/bash
+# Export only the unsigned Alpha 18 pair from the successful client trial.
+set -euo pipefail
+[[ $# == 3 ]] || exit 2
+case $1 in
+    fedora) suffix=fc44 ;;
+    tumbleweed) suffix=tw ;;
+    *) exit 2 ;;
+esac
+input=$(realpath -e "$2")
+version=0.1.0~alpha.18-1.$suffix
+files=("vtium-$version.x86_64.rpm" "vtium-terminfo-$version.noarch.rpm")
+for name in "${files[@]}"; do
+    [[ -s $input/$name && ! -L $input/$name ]]
+    line=$(cd "$input"; sha256sum "./$name")
+    grep -Fxq -- "$line" "$input/SHA256SUMS"
+done
+mkdir "$3"
+cd "$3"
+for name in "${files[@]}"; do
+    cp -- "$input/$name" .
+done
+sha256sum ./vtium*.rpm >SHA256SUMS
+while IFS= read -r line; do grep -Fxq -- "$line" "$input/SHA256SUMS"; done <SHA256SUMS
+cat >README.txt <<END
+Unsigned VTium Alpha 18 trial for $1 ($suffix), x86_64.
+For review in a disposable VM only. Do not install on a production machine.
+Check the files with sha256sum -c SHA256SUMS. The checksums detect damage.
+These files have no production signature. Check the workflow run for the
+packaging commit and client tests. Boot and SELinux review are separate.
+END

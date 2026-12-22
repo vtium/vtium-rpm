@@ -1,8 +1,18 @@
 # VTium RPM packages
 
+**Keep the console RPMs in disposable guests.** Fedora and Tumbleweed build the trial SELinux policy against their own headers. Keep a separate recovery connection available.
+
 This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. When you use SSH from [vtium](https://github.com/vtium/vtium), the remote machine needs a description of your terminal. This package supplies `xterm-vtium` and its alias `vtium`. Installing it alone leaves the login console unchanged.
 
-**This is a local rehearsal.** No public RPM repository or production key is available here. The console RPM, boot and upgrade tests, and publication remain open in [the packaging plan](https://github.com/vtium/vtium/issues/349).
+For signed direct downloads, follow [the verification and installation guide](delivery.md). There is no subscription URL. The [console trial](CONSOLE.md) uses disposable keys. The [packaging plan](https://github.com/vtium/vtium/issues/349) tracks distribution work.
+
+## Distribution differences
+
+| Target | Console trial |
+| --- | --- |
+| Fedora 44 | The console RPM installs a [targeted SELinux module](selinux/README.md). The guide explains VT switching, login and safe removal. |
+| Fedora 45 | The [compatibility trial](CONSOLE.md#fedora-45-compatibility-check) uses the Fedora 44 RPMs. The stock image assigns the consoles to kmscon. |
+| openSUSE Tumbleweed | The [enforcing guest](CONSOLE.md#tumbleweed-login-under-selinux) exercises login, display handoff, upgrade and recovery on a pinned snapshot. |
 
 ## Verify the release inputs
 
@@ -10,8 +20,8 @@ Use Bash, Git with SSH signing support, GNU coreutils, Docker on Linux, and a Gi
 
 ```sh
 work=$(mktemp -d)
-tag=v0.1.0-alpha.17
-src=vtium-0.1.0-alpha.17.tar.gz
+tag=v0.1.0-alpha.18
+src=vtium-0.1.0-alpha.18.tar.gz
 git clone --branch "$tag" --depth 1 https://github.com/vtium/vtium.git "$work/vtium"
 gh release download "$tag" -R vtium/vtium -p SHA256SUMS -p "$src" -D "$work"
 ci/verify "$work/vtium" "$work"

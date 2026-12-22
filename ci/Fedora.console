@@ -1,0 +1,3 @@
+ARG BUILDER=vtium-rpm-fedora:local
+FROM ${BUILDER}
+RUN dnf -y --setopt=install_weak_deps=False install rust-1.94.1-1.fc44 cargo-1.94.1-1.fc44 gcc systemd-devel libxkbcommon-devel libseat-devel fontforge python3 pkgconf-pkg-config zstd which selinux-policy-devel checkpolicy policycoreutils-devel && dnf clean all

@@ -1,0 +1,101 @@
+#!/bin/bash
+# A clean, networkless client with only runtime packages preinstalled.
+set -euo pipefail
+[[ -f /.dockerenv && -f /key.asc ]]
+if command -v rustc || command -v cargo || command -v cc; then exit 1; fi
+case "$2" in
+    original) first=17;;
+    fresh|unsigned|altered) first=18;;
+    *) exit 2;;
+esac
+case "$1" in
+    fedora)
+        suffix=fc44
+        config=/etc/yum.repos.d/vtium.repo
+        install=(dnf -y --repo=vtium install "vtium-0.1.0~alpha.$first-1.$suffix.x86_64")
+        upgrade=(dnf -y --repo=vtium upgrade vtium vtium-terminfo)
+        remove=(dnf -y --repo=vtium remove vtium vtium-terminfo)
+        ;;
+    tumbleweed)
+        suffix=tw
+        config=/etc/zypp/repos.d/vtium.repo
+        install=(zypper --non-interactive install --repo vtium "vtium=0.1.0~alpha.$first-1.$suffix")
+        upgrade=(zypper --non-interactive update --repo vtium vtium vtium-terminfo)
+        remove=(zypper --non-interactive --no-refresh remove vtium vtium-terminfo)
+        ;;
+    *) exit 2;;
+esac
+mkdir /tmp/vtium
+cp -R /repo/. /tmp/vtium/
+cat >"$config" <<'REPO'
+[vtium]
+name=VTium rehearsal
+baseurl=file:///tmp/vtium
+enabled=1
+gpgcheck=1
+pkg_gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///key.asc
+REPO
+rpmkeys --import /key.asc
+case "$2" in
+    unsigned) pattern='unsigned|not signed|no signature';;
+    altered)
+        echo >> /tmp/vtium/repodata/repomd.xml
+        pattern='repomd.xml GPG signature verification error|Signature verification failed for .*repomd.xml'
+        ;;
+    original|fresh) ;;
+    *) exit 2;;
+esac
+if [[ $2 == unsigned || $2 == altered ]]; then
+    if "${install[@]}" >/tmp/result 2>&1; then
+        echo "Client accepted $2" >&2
+        exit 1
+    fi
+    cat /tmp/result
+    grep -Eiq "$pattern" /tmp/result
+    for name in vtium vtium-terminfo; do
+        if rpm -q "$name"; then exit 1; fi
+    done
+    exit 0
+fi
+(cd /repo && sha256sum --strict -c SHA256SUMS)
+rpmkeys --checksig /repo/*.rpm
+cp "/repo/vtium-0.1.0~alpha.18-1.$suffix.x86_64.rpm" /tmp/broken.rpm
+printf damaged >>/tmp/broken.rpm
+if rpmkeys --checksig /tmp/broken.rpm; then exit 1; fi
+
+check_pair() {
+    for pkg in vtium vtium-terminfo; do
+        rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg" | grep -Fx "0.1.0~alpha.$1-1.$suffix"
+    done
+    for user in vtium vtium-session vtium-image; do id "$user"; done
+    cmp /usr/bin/vtium /usr/libexec/vtium/vtium
+    [[ ! /usr/bin/vtium -ef /usr/libexec/vtium/vtium ]]
+    semodule -l | grep -E '^vtium([[:space:]]|$)'
+    vtium --version | grep -Fx "vtium 0.1.0-alpha.$1"
+    vtium check-config
+    infocmp -x xterm-vtium >/dev/null
+    test -x /usr/bin/login
+    test -e /usr/lib64/security/pam_systemd.so
+    test -e /usr/share/vtium/fonts/CulletMono-Regular.ttf
+    test -e /usr/lib/systemd/system/vtium@.service
+    if find /etc/systemd/system -lname '*vtium*' | grep .; then exit 1; fi
+}
+"${install[@]}"
+check_pair "$first"
+/recipe/ci/test-policy-removal
+rpm -V vtium vtium-terminfo
+echo '# keep my edits' >>/etc/vtium/vtium.conf.example
+if [[ $2 == original ]]; then
+    "${upgrade[@]}"
+    check_pair 18
+    grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example
+fi
+"${remove[@]}"
+[[ ! -e /usr/bin/vtium && ! -e /usr/share/terminfo/x/xterm-vtium ]]
+grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example.rpmsave
+semodule -l > /tmp/modules
+if grep -E '^vtium([[:space:]]|$)' /tmp/modules; then exit 1; fi
+[[ ! -e /usr/libexec/vtium/vtium ]]
+echo "Passed $1 installation from Alpha $first and removal of Alpha 18."

@@ -1,0 +1,88 @@
+policy_module(vtium, 1.0.1)
+
+# Only the service copy enters this domain. The command line and getty
+# fallback use the administrator executable with the distribution label.
+type vtium_t;
+type vtium_exec_t;
+init_daemon_domain(vtium_t, vtium_exec_t)
+can_exec(vtium_t, vtium_exec_t)
+type vtium_service_t;
+systemd_unit_file(vtium_service_t)
+
+# logind starts autovt@ttyN when the user selects an idle VT. Only
+# the direct console template can be the target of this rule.
+type vtium_direct_unit_t;
+systemd_unit_file(vtium_direct_unit_t)
+gen_require(`
+    type systemd_logind_t;
+')
+allow systemd_logind_t vtium_direct_unit_t:service start;
+
+# Fedora's login program chooses the session context after authentication.
+locallogin_domtrans(vtium_t)
+type vtium_pty_t;
+term_login_pty(vtium_pty_t)
+term_create_pty(vtium_t, vtium_pty_t)
+allow vtium_t vtium_pty_t:chr_file { rw_chr_file_perms setattr };
+term_use_ptmx(vtium_t)
+term_use_unallocated_ttys(vtium_t)
+
+# DRM checks CAP_SYS_ADMIN when a VT first takes master on a file
+# opened while another VT owned the card (drm_master_check_perm).
+# The broker retains that Linux capability. The workers drop it.
+allow vtium_t self:capability sys_admin;
+
+# The broker sends systemd an open PTY master for its descriptor store.
+# This rule covers init_t system-wide. It grants no open on the device.
+gen_require(`
+    type init_t, ptmx_t;
+')
+allow init_t ptmx_t:chr_file { read write };
+allow vtium_t self:unix_dgram_socket create_socket_perms;
+kernel_dgram_send(vtium_t)
+
+# The broker configures the VT, starts workers under their own accounts,
+# and drops capabilities. Only the two packaged helpers get this label.
+allow vtium_t self:capability { chown setgid setuid setpcap sys_tty_config };
+allow vtium_t self:process { setcap setpgid setrlimit signal };
+auth_use_nsswitch(vtium_t)
+kernel_read_system_state(vtium_t)
+type vtium_worker_exec_t;
+files_type(vtium_worker_exec_t)
+can_exec(vtium_t, vtium_worker_exec_t)
+
+# Keep the broker's font and image buffers in its own tmpfs type.
+type vtium_tmpfs_t;
+files_tmpfs_file(vtium_tmpfs_t)
+fs_tmpfs_filetrans(vtium_t, vtium_tmpfs_t, file)
+allow vtium_t vtium_tmpfs_t:file { manage_file_perms map };
+miscfiles_read_fonts(vtium_t)
+
+# Read the device inventory and receive hotplug events from the kernel.
+gen_require(`
+    type udev_var_run_t;
+')
+allow vtium_t udev_var_run_t:sock_file getattr;
+allow vtium_t self:netlink_kobject_uevent_socket { create bind getattr getopt setopt read };
+udev_read_db(vtium_t)
+udev_create_kobject_uevent_socket(vtium_t)
+dev_rw_dri(vtium_t)
+dev_map_dri(vtium_t)
+dev_rw_input_dev(vtium_t)
+dev_read_sysfs(vtium_t)
+
+# systemd creates CacheDirectory. The console owns its shader cache.
+type vtium_cache_t;
+files_type(vtium_cache_t)
+files_search_var(vtium_t)
+manage_dirs_pattern(vtium_t, vtium_cache_t, vtium_cache_t)
+manage_files_pattern(vtium_t, vtium_cache_t, vtium_cache_t)
+allow vtium_t vtium_cache_t:file map;
+
+# The broker creates /run/vtium, including control sockets per VT.
+type vtium_run_t;
+files_pid_file(vtium_run_t)
+files_pid_filetrans(vtium_t, vtium_run_t, dir, "vtium")
+manage_dirs_pattern(vtium_t, vtium_run_t, vtium_run_t)
+manage_files_pattern(vtium_t, vtium_run_t, vtium_run_t)
+manage_sock_files_pattern(vtium_t, vtium_run_t, vtium_run_t)

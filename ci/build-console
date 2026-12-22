@@ -1,0 +1,28 @@
+#!/bin/bash
+# Build against the distribution's libraries, with no network or signing key.
+set -euo pipefail
+[[ -f /.dockerenv && $UID != 0 ]]
+mkdir -p /work/SOURCES
+cd /work/SOURCES
+cp /recipe/selinux/vtium.{te,fc} .
+while IFS=$'\t' read -r name digest _; do
+    cp "/input/$name" .
+    printf '%s  %s\n' "$digest" "$name" | sha256sum --strict -c -
+done </recipe/ci/inputs.tsv
+# Fat LTO hits an LLVM error in doubled_glyph on Fedora.
+export CARGO_PROFILE_MINSPEC_LTO=thin
+export CARGO_BUILD_JOBS=4 CARGO_NET_OFFLINE=true
+export CARGO_HOME=/work/cargo XDG_CACHE_HOME=/work/cache
+rustc -V
+cargo -V
+rpm -q fontforge
+# Use each signed commit's timestamp and keep its build products separate.
+for alpha in 17 18; do
+    case $alpha in
+        17) export SOURCE_DATE_EPOCH=1797743289 ;;
+        18) export SOURCE_DATE_EPOCH=1797903698 ;;
+    esac
+    export CARGO_TARGET_DIR=/work/target-$alpha
+    rpmbuild -bb --define '_topdir /work' --define "_smp_mflags -j4" \
+        --define "trial_alpha $alpha" --define "revision 1" /recipe/vtium.spec
+done

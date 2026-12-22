@@ -1,0 +1,2 @@
+FROM opensuse/tumbleweed@sha256:a29eb2c8b515522b949d3d099a4cd825fb9a4ccb73e884141a74b45fbe24b83c
+RUN sed -i "s|http://download.opensuse.org/|https://download.opensuse.org/|g" /etc/zypp/repos.d/repo-oss.repo && zypper --non-interactive install --no-recommends --repo repo-oss systemd libseat1 libxkbcommon0 'libEGL.so.1()(64bit)' libgbm1 ncurses-utils util-linux findutils shadow policycoreutils selinux-tools selinux-policy-targeted procps grep diffutils && zypper clean --all

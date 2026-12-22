@@ -1,0 +1,27 @@
+#!/bin/bash
+# Resolve immutable image IDs once. The actual build and test jobs run offline.
+set -euo pipefail
+if [[ $# != 4 ]]; then
+    echo 'usage: ci/rehearse-console fedora|tumbleweed VTIUM_CLONE INPUTS NEW_DIRECTORY' >&2
+    exit 2
+fi
+ci=$(dirname "$(realpath "$0")")
+case "$1" in
+    fedora) builder=${FEDORA_BUILDER:?}; client=${FEDORA_CLIENT:?};;
+    tumbleweed) builder=${SUSE_BUILDER:?}; client=${SUSE_CLIENT:?};;
+    *) exit 2;;
+esac
+inputs=$(realpath -e "$3")
+"$ci/verify" "$2" "$inputs" --console
+mkdir -m700 "$4"
+out=$(realpath "$4")
+builder=$(docker image inspect --format '{{.Id}}' "$builder")
+client=$(docker image inspect --format '{{.Id}}' "$client")
+signer=$(docker image inspect --format '{{.Id}}' "${FEDORA_BUILDER:?}")
+printf 'builder %s\nclient %s\nsigner %s\n' "$builder" "$client" "$signer" >"$out/images"
+mkdir "$out/build"
+docker run --rm --network none --pull=never --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$ci:/recipe/ci:ro" -v "$ci/../vtium.spec:/recipe/vtium.spec:ro" \
+    -v "$ci/../selinux:/recipe/selinux:ro" -v "$inputs:/input:ro" -v "$out/build:/work" "$builder" /recipe/ci/build-console
+FEDORA_BUILDER="$signer" FEDORA_CLIENT="$client" SUSE_CLIENT="$client" \
+    "$ci/test-console" "$1" "$out/build/RPMS" "$out/trial"
