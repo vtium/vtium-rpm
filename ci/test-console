@@ -22,7 +22,7 @@ run=(docker run --rm --pull=never --network none -v "$ci:/recipe/ci:ro")
 "${run[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$out/unsigned:/input:ro" -v "$out/repository:/out" -v "$out/negative:/negative" \
     "${FEDORA_BUILDER:?}" /recipe/ci/sign-test
-for mode in altered unsigned original; do
+for mode in altered unsigned fresh original; do
     repo=repository
     if [[ $mode == unsigned ]]; then repo=negative; fi
     "${run[@]}" -v "$out/$repo:/repo:ro" -v "$out/repository/test.asc:/key.asc:ro" \

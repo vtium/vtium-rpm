@@ -3,18 +3,23 @@
 set -euo pipefail
 [[ -f /.dockerenv && -f /key.asc ]]
 if command -v rustc || command -v cargo || command -v cc; then exit 1; fi
+case "$2" in
+    original) first=17;;
+    fresh|unsigned|altered) first=18;;
+    *) exit 2;;
+esac
 case "$1" in
     fedora)
         suffix=fc44
         config=/etc/yum.repos.d/vtium.repo
-        install=(dnf -y --repo=vtium install "vtium-0.1.0~alpha.17-1.$suffix.x86_64")
+        install=(dnf -y --repo=vtium install "vtium-0.1.0~alpha.$first-1.$suffix.x86_64")
         upgrade=(dnf -y --repo=vtium upgrade vtium vtium-terminfo)
         remove=(dnf -y --repo=vtium remove vtium vtium-terminfo)
         ;;
     tumbleweed)
         suffix=tw
         config=/etc/zypp/repos.d/vtium.repo
-        install=(zypper --non-interactive install --repo vtium "vtium=0.1.0~alpha.17-1.$suffix")
+        install=(zypper --non-interactive install --repo vtium "vtium=0.1.0~alpha.$first-1.$suffix")
         upgrade=(zypper --non-interactive update --repo vtium vtium vtium-terminfo)
         remove=(zypper --non-interactive --no-refresh remove vtium vtium-terminfo)
         ;;
@@ -39,10 +44,10 @@ case "$2" in
         echo >> /tmp/vtium/repodata/repomd.xml
         pattern='repomd.xml GPG signature verification error|Signature verification failed for .*repomd.xml'
         ;;
-    original) ;;
+    original|fresh) ;;
     *) exit 2;;
 esac
-if [[ $2 != original ]]; then
+if [[ $2 == unsigned || $2 == altered ]]; then
     if "${install[@]}" >/tmp/result 2>&1; then
         echo "Client accepted $2" >&2
         exit 1
@@ -78,17 +83,19 @@ check_pair() {
     if find /etc/systemd/system -lname '*vtium*' | grep .; then exit 1; fi
 }
 "${install[@]}"
-check_pair 17
+check_pair "$first"
 /recipe/ci/test-policy-removal
 rpm -V vtium vtium-terminfo
 echo '# keep my edits' >>/etc/vtium/vtium.conf.example
-"${upgrade[@]}"
-check_pair 18
-grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example
+if [[ $2 == original ]]; then
+    "${upgrade[@]}"
+    check_pair 18
+    grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example
+fi
 "${remove[@]}"
 [[ ! -e /usr/bin/vtium && ! -e /usr/share/terminfo/x/xterm-vtium ]]
 grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example.rpmsave
 semodule -l > /tmp/modules
 if grep -E '^vtium([[:space:]]|$)' /tmp/modules; then exit 1; fi
 [[ ! -e /usr/libexec/vtium/vtium ]]
-echo 'Both signed revisions passed.'
+echo "Passed $1 installation from Alpha $first and removal of Alpha 18."

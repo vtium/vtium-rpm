@@ -49,7 +49,7 @@ The [input list](ci/inputs.tsv) pins the source, vendored crates, dependency man
 
 The build uses ThinLTO for the console. Fedora's Rust 1.94.1 and 1.100.1 abort during full LTO in the renderer's `doubled_glyph` function. The Cargo profile keeps the upstream feature set and size optimization.
 
-A separate container signs the RPMs and indexes with a disposable key. Fresh clients check rejection of altered metadata and unsigned packages. A third client installs with DNF or Zypper, edits a configuration file, upgrades, and removes the packages. Inspect the signed files under `$work/$os/trial/repository`. Embedded signatures change the file digests.
+A separate container signs the RPMs and indexes with a disposable key. Two clients try to install Alpha 18 and must reject altered metadata and unsigned packages respectively. A third client installs Alpha 18 directly. A fourth installs Alpha 17 and upgrades to Alpha 18. Each successful installation tests the installed removal scripts before editing a configuration file. Both clients check that removal preserves the edit and unloads the policy. Inspect the signed files under `$work/$os/trial/repository`. Embedded signatures change the file digests.
 
 ## Boot the package pairs
 
