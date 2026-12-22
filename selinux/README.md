@@ -10,6 +10,14 @@ The RPM installs the targeted policy at priority 200. On an active SELinux syste
 
 One rule affects the whole `init_t` domain. It allows reading and writing PTY masters that systemd receives in its descriptor store. The rule grants no permission to open the device. The module adds no permissive domain or audit suppression.
 
+## Starting a console on an idle VT
+
+In direct mode, `autovt@.service` points to `vtium@.service`. When a user selects an idle VT, logind asks systemd to start the matching instance. Previously all six VTs could have running brokers while logind lacked permission to start a new one. Stopping the idle broker on tty5 and switching to that VT left the service inactive. The logind journal reported access denied on Fedora 44, Fedora 45 with getty and Tumbleweed.
+
+The [file contexts](vtium.fc) assign `vtium_direct_unit_t` to the direct template. The [policy](vtium.te) lets `systemd_logind_t` start instances of that template. The permission applies to every instance, including instances outside tty1 to tty6. It adds no stop permission. The seat and recovery templates retain `vtium_service_t` and receive no new permission.
+
+The [guest test](../ci/native/packages) keeps the tester on tty3, stops the idle service on tty5 and checks that it is inactive. It then switches to tty5 without issuing a start command. The new broker must take DRM master and the original console must take it back on tty3. This runs after a fresh install and after rebooting the upgraded guest. Keep the test inside a disposable VM. Stopping an occupied VT would end its session.
+
 ## Who controls the display
 
 The direct console follows Fedora’s SELinux policy for kmscon. We inspected the installed `kmscon` module on each test image. All three allow `kmscon_t` to use `sys_admin` and `sys_tty_config`.

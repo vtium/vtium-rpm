@@ -51,7 +51,10 @@ check_policy() {
         check_label "$worker" vtium_worker_exec_t
     done
     for unit in /usr/lib/systemd/system/vtium*.service; do
-        check_label "$unit" vtium_service_t
+        case "$unit" in
+            */vtium@.service) check_label "$unit" vtium_direct_unit_t ;;
+            *) check_label "$unit" vtium_service_t ;;
+        esac
     done
     if [[ $(cat phase) == login || $(cat phase) == live ]]; then
         local broker
@@ -111,6 +114,27 @@ check_display() {
     return 1
 }
 
+# Switching between running brokers misses a denied start by logind.
+# Only the tester on tty3 is logged in. Leave that session running.
+check_autovt() {
+    local try
+    systemctl stop vtium@tty5.service
+    test "$(systemctl show vtium@tty5.service -p ActiveState --value)" = inactive
+    timeout 5 chvt 5
+    for try in {1..50}; do
+        if systemctl is-active --quiet vtium@tty5.service; then
+            echo "logind activated tty5 on poll $try"
+            check_display 5
+            check_display 3
+            return 0
+        fi
+        sleep 0.1
+    done
+    journalctl -b -u systemd-logind --no-pager | tail -10
+    echo "logind did not start the direct console on tty5" >&2
+    return 1
+}
+
 check_worker() {
     local pid
     pid=$(pgrep -P "$1" -u "$2")
@@ -142,6 +166,7 @@ check_session() {
     test "$(systemctl show vtium@tty3.service -p NFileDescriptorStore --value)" -gt 0
     check_worker "$broker" vtium
     check_worker "$broker" vtium-session
+    if [[ $(cat phase) == login ]]; then check_autovt; fi
     if [[ $(cat guest) == clean ]]; then
         # A new broker may open the card while another VT owns it.
         # Check every broker and return to the tester’s shell on tty3.

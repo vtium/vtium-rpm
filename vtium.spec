@@ -141,7 +141,10 @@ if selinuxenabled; then
         check_type "$file" vtium_worker_exec_t || exit 1
     done
     for file in /usr/lib/systemd/system/vtium*.service; do
-        check_type "$file" vtium_service_t || exit 1
+        case "$file" in
+            */vtium@.service) check_type "$file" vtium_direct_unit_t || exit 1 ;;
+            *) check_type "$file" vtium_service_t || exit 1 ;;
+        esac
     done
     for dir in /run/vtium /var/cache/vtium; do
         if [ -d "$dir" ]; then restorecon -R "$dir" || exit 1; fi

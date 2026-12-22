@@ -1,4 +1,4 @@
-policy_module(vtium, 1.0.0)
+policy_module(vtium, 1.0.1)
 
 # Only the service copy enters this domain. The command line and getty
 # fallback use the administrator executable with the distribution label.
@@ -8,6 +8,15 @@ init_daemon_domain(vtium_t, vtium_exec_t)
 can_exec(vtium_t, vtium_exec_t)
 type vtium_service_t;
 systemd_unit_file(vtium_service_t)
+
+# logind starts autovt@ttyN when the user selects an idle VT. Only
+# the direct console template can be the target of this rule.
+type vtium_direct_unit_t;
+systemd_unit_file(vtium_direct_unit_t)
+gen_require(`
+    type systemd_logind_t;
+')
+allow systemd_logind_t vtium_direct_unit_t:service start;
 
 # Fedora's login program chooses the session context after authentication.
 locallogin_domtrans(vtium_t)
