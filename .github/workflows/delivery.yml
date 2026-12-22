@@ -1,0 +1,62 @@
+name: Verify and attest signed RPM downloads
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Numeric release ID
+        type: string
+        required: true
+permissions: {}
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' && github.repository == 'vtium/vtium-rpm'
+    runs-on: ubuntu-24.04
+    permissions:
+      # GitHub limits draft downloads to contributors with push access.
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the verifier
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y rpm
+      - name: Download the four assets by ID
+        env:
+          DRAFT: ${{ inputs.draft }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $DRAFT =~ ^[0-9]+$ ]]
+          base=repos/vtium/vtium-rpm/releases
+          gh api "$base/$DRAFT" >release.json
+          jq -e '.draft and .prerelease and (.assets|length==4)' release.json
+          mkdir assets
+          jq -r '.assets[] | [.id,.name] | @tsv' release.json | while read -r id file; do
+            [[ $id =~ ^[0-9]+$ && $file =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]+$ && ! -e assets/$file ]]
+            gh api -H 'Accept: application/octet-stream' "$base/assets/$id" >"assets/$file"
+          done
+      - name: Verify tag, inventory and embedded signatures
+        run: ci/check-release "$(jq -er .tag_name release.json)" assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rpm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: assets/
+          if-no-files-found: error
+  attest:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rpm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: assets
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: assets/*

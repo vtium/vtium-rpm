@@ -1,0 +1,33 @@
+#!/bin/bash
+# Run at the signed recipe commit with the four release files in one directory.
+set -euo pipefail
+export LC_ALL=C
+[[ $# == 2 ]] || exit 2
+case "$1" in
+    fedora-44-x86_64-v0.1.0-alpha.18-1) dist=fc44 ;;
+    tumbleweed-x86_64-v0.1.0-alpha.18-1) dist=tw ;;
+    *) exit 2 ;;
+esac
+ref=refs/tags/$1
+test "$(git rev-parse "$ref^{commit}")" = "$(git rev-parse HEAD)"
+git -c gpg.ssh.allowedSignersFile="$PWD/ci/allowed_signers" -c gpg.minTrustLevel=fully verify-tag "$ref"
+test "$(git for-each-ref --format='%(tag)' "$ref")" = "$1"
+approval=$(git cat-file tag "$ref" | sed '1,/^$/d; /^-----BEGIN SSH SIGNATURE-----/,$d')
+pub=$PWD/ci/release.asc
+fingerprint=B379F20FDAE63904BBCA98459488D5B384A02A08
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+test "$(gpg --homedir "$tmp" --batch --with-colons --show-keys "$pub" | awk -F: '$1=="fpr"{print $10}')" = "$fingerprint"
+mkdir "$tmp/db"
+rpmkeys --dbpath "$tmp/db" --import "$pub"
+cd "$2"
+files=("vtium-0.1.0-alpha.18-1.$dist.x86_64.rpm" "vtium-terminfo-0.1.0-alpha.18-1.$dist.noarch.rpm")
+[[ $(find . -mindepth 1 -maxdepth 1 -printf x) == xxxx ]]
+for f in "${files[@]}" delivery.json SHA256SUMS; do [[ -f $f && ! -L $f ]]; done
+test "$approval" = "$(sha256sum SHA256SUMS)"
+sha256sum "${files[@]}" delivery.json | cmp - SHA256SUMS
+jq -e --arg t "$1" --arg k "$fingerprint" '.tag==$t and .fingerprint==$k' delivery.json >/dev/null
+for f in "${files[@]}"; do
+    rpmkeys --dbpath "$tmp/db" --checksig "$f"
+    rpmkeys --dbpath "$tmp/db" -Kv "$f" | grep -Ei 'RSA/sha(256|512) signature.*84a02a08: OK$'
+done
