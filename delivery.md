@@ -16,7 +16,7 @@ git switch --detach "$tag"
 gpg --show-keys --fingerprint ci/release.asc
 ```
 
-Stop on any verification failure. Compare the entire RPM fingerprint with the [independent record](https://packages.vtium.org/#signing-keys) before importing it. The expected fingerprint is `B379F20FDAE63904BBCA98459488D5B384A02A08`.
+Stop on any verification failure. Compare the entire RPM fingerprint with the **Fedora and openSUSE** entry in the [official package signing fingerprints](https://packages.vtium.org/#signing-keys) before importing it. The expected fingerprint is `B379F20FDAE63904BBCA98459488D5B384A02A08`.
 
 ```sh
 set -eu
@@ -41,4 +41,4 @@ After verification, an administrator can import the RPM key with `rpmkeys --impo
 
 Follow the [offline build and guest guide](CONSOLE.md). Record the tested recipe and unsigned digests. Sign copies of only the approved Alpha 18 pair for each target using the maintainer's vault. Keep private keys off runners. Verify the embedded signatures and compare the main header and payload with the unsigned files. Record the signed hashes. Repeat clean install, upgrade, reboot, idle VT activation, removal and getty recovery with these exact files. The Alpha 17 upgrade fixture uses its separate trial key.
 
-Name the two downloads as in `ci/check-release`. Write their hashes and the hash of `delivery.json` to `SHA256SUMS` in console, terminfo and receipt order. At the reviewed main commit, sign the annotated tag with the output of `sha256sum SHA256SUMS` as its message. Check the four files locally, push the protected tag and stage a prerelease draft. Run the delivery workflow on main with the numeric draft ID. Download all four files again and repeat both verification commands above. Check the maintainer's authorization, release notes, asset IDs and SHA-256 digests before publishing. Verify the public files and immutability afterwards. A correction needs a new revision.
+Name the two downloads as in `ci/check-release`. Write their hashes and the hash of `delivery.json` to `SHA256SUMS` in console, terminfo and receipt order. At the reviewed main commit, sign the annotated tag with the output of `sha256sum SHA256SUMS` as its message. Check the four files locally, push the protected tag and stage a prerelease draft. Include the [official package signing fingerprints](https://packages.vtium.org/#signing-keys) in the release notes. Run the delivery workflow on main with the numeric draft ID. Download all four files again and repeat both verification commands above. Check the maintainer's authorization, release notes, asset IDs and SHA-256 digests before publishing. Verify the public files and immutability afterwards. A correction needs a new revision.

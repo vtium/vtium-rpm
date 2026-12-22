@@ -4,7 +4,7 @@
 
 This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. When you use SSH from [vtium](https://github.com/vtium/vtium), the remote machine needs a description of your terminal. This package supplies `xterm-vtium` and its alias `vtium`. Installing it alone leaves the login console unchanged.
 
-For signed direct downloads, follow [the verification and installation guide](delivery.md). There is no subscription URL. The [console trial](CONSOLE.md) uses disposable keys. The [packaging plan](https://github.com/vtium/vtium/issues/349) tracks distribution work.
+For signed direct downloads, compare the full fingerprint of [the RPM key](ci/release.asc) with the **Fedora and openSUSE** entry in the [official package signing fingerprints](https://packages.vtium.org/#signing-keys). Stop on any mismatch. Follow [the verification and installation guide](delivery.md). There is no subscription URL. The [console trial](CONSOLE.md) uses disposable keys. The [packaging plan](https://github.com/vtium/vtium/issues/349) tracks distribution work.
 
 ## Distribution differences
 
