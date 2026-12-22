@@ -8,7 +8,7 @@ The [CI workflow](.github/workflows/console.yml) runs on pushes to `review/rpm-*
 
 The archive excludes the Alpha 17 packages, test signatures and repository keys. These are review builds for disposable guests. The VM and SELinux checks run separately. This workflow creates no release or package repository.
 
-The [public RPM key](ci/release.asc) has fingerprint `B379F20FDAE63904BBCA98459488D5B384A02A08`. The trials below use disposable keys. Keep the release key out of the trial keyrings.
+The [public RPM key](ci/release.asc) has fingerprint `B379F20FDAE63904BBCA98459488D5B384A02A08`. Compare the entire fingerprint with the **Fedora and openSUSE** entry in the [official package signing fingerprints](https://packages.vtium.org/#signing-keys) before importing a production key. The trials below use disposable keys. Keep the release key out of the trial keyrings.
 
 ## Prepare the builder and runtime images
 
