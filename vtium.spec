@@ -70,7 +70,7 @@ mkdir policy
 cp %{SOURCE6} policy/
 # Label the files where this build installs them.
 sed 's|^@PREFIX@/|%{_prefix}/|' %{SOURCE7} >policy/vtium.fc
-if grep -n @ policy/vtium.fc; then exit 1; fi
+if grep -n @PREFIX@ policy/vtium.fc; then exit 1; fi
 make -C policy -f /usr/share/selinux/devel/Makefile vtium.pp
 # Use upstream Cargo profiles. Fedora overrides minspec with opt-level=3.
 export RUSTFLAGS="--remap-path-prefix=$PWD=/usr/src/vtium-%{upstream}"
