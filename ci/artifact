@@ -8,7 +8,7 @@ case $1 in
     *) exit 2 ;;
 esac
 input=$(realpath -e "$2")
-version=0.1.0~alpha.18-1.$suffix
+version=0.1.0~alpha.18-2.$suffix
 files=("vtium-$version.x86_64.rpm" "vtium-terminfo-$version.noarch.rpm")
 for name in "${files[@]}"; do
     [[ -s $input/$name && ! -L $input/$name ]]

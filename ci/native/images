@@ -5,6 +5,7 @@ set -euo pipefail
 test -r /run/a18/phase && test -e /dev/disk/by-label/T3PKG || exit 2
 home=/home/tester
 temp=/tmp/tty-graphics-protocol-images
+nested=/tmp/images/tty-graphics-protocol-nested
 picture() { head -c 768 /dev/zero | tr '\0' '\377'; }
 
 if [[ $1 == files ]]; then
@@ -12,18 +13,21 @@ if [[ $1 == files ]]; then
     install -d -o tester -g tester -m700 "$home/.ssh"
     install -d /run/media
     restorecon /run/media
-    install -d /run/media/tester/{usb,nfs}
-    # Memory file systems with the labels of a FAT drive and an NFS share.
+    install -d /run/media/tester/{usb,nfs,samba}
+    install -d -o tester -g tester /tmp/images
+    # Memory file systems with the labels of a FAT drive and of NFS and
+    # Samba shares.
     # They check the rules for those labels, not the drive or the share.
     mount -t tmpfs -o context=system_u:object_r:dosfs_t:s0 images /run/media/tester/usb
     mount -t tmpfs -o context=system_u:object_r:nfs_t:s0 images /run/media/tester/nfs
-    for file in "$home"/{image,.cache/images/image,.ssh/image} /tmp/image "$temp" /dev/shm/image \
-        /usr/share/vtium-test-image /run/media/tester/{usb,nfs}/image; do
+    mount -t tmpfs -o context=system_u:object_r:cifs_t:s0 images /run/media/tester/samba
+    for file in "$home"/{image,.cache/images/image,.ssh/image} /tmp/image "$temp" "$nested" /dev/shm/image \
+        /usr/share/vtium-test-image /run/media/tester/{usb,nfs,samba}/image; do
         picture >"$file"
     done
-    chown tester:tester "$home"/{image,.cache/images/image,.ssh/image} /tmp/image "$temp" /dev/shm/image
+    chown tester:tester "$home"/{image,.cache/images/image,.ssh/image} /tmp/image "$temp" "$nested" /dev/shm/image
     restorecon -R "$home" /usr/share/vtium-test-image
-    chcon -u unconfined_u -t user_tmp_t /tmp/image "$temp" /dev/shm/image
+    chcon -u unconfined_u -t user_tmp_t /tmp/images /tmp/image "$temp" "$nested" /dev/shm/image
     mkfifo -m 666 /run/a18/switch /run/a18/switched
     chcon -t user_tmp_t /run/a18/switch /run/a18/switched
     # The tester asks for each boolean through a pipe.
@@ -61,6 +65,7 @@ name cache "$home/.cache/images/image"
 name tmp /tmp/image
 name packaged /usr/share/vtium-test-image
 name temporary-file "$temp" t
+name nested-file "$nested" t
 name shared-memory /image s
 name ssh-key "$home/.ssh/image"
 turn vtium_image_read_removable off
@@ -71,6 +76,11 @@ turn use_nfs_home_dirs off
 name nfs-off /run/media/tester/nfs/image
 turn use_nfs_home_dirs on
 name nfs-on /run/media/tester/nfs/image
+turn use_samba_home_dirs off
+name samba-off /run/media/tester/samba/image
+turn use_samba_home_dirs on
+name samba-on /run/media/tester/samba/image
 exec 3>&-
 if [[ -e $temp ]]; then echo temporary-file left; else echo temporary-file gone; fi >>/tmp/image-results
+if [[ -e $nested ]]; then echo nested-file left; else echo nested-file gone; fi >>/tmp/image-results
 if [[ -e /dev/shm/image ]]; then echo shared-memory left; else echo shared-memory gone; fi >>/tmp/image-results

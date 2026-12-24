@@ -48,26 +48,30 @@ A separate experiment could ask [logind for a device](https://www.freedesktop.or
 
 ## Which images the console can show
 
-A program can send VTium an image inline, or name a file, a temporary file or a shared-memory object. VTium opens a named file with its image helper, `/usr/bin/vtium-image`, which runs as the logged-in user in a domain of its own, `vtium_image_t`. The root broker stays in `vtium_t` and gains no access to home files. [ADR-1527 D4](https://github.com/vtium/vtium/blob/main/docs/architecture/project/ADR-1527-the-fedora-packager-confines-console-login-with-selinux.md) records the decision.
+A program can send VTium an image inline, or name a file, a temporary file or a shared-memory object. VTium opens a named file with its image helper, `/usr/bin/vtium-image`, which runs as the logged-in user in a domain of its own, `vtium_image_t`. The root broker stays in `vtium_t`, and the policy gives it no direct access to home files. It chooses the account that each helper runs as, so a compromised broker could still ask a helper to read one. [ADR-1527 D4](https://github.com/vtium/vtium/blob/main/docs/architecture/project/ADR-1527-the-fedora-packager-confines-console-login-with-selinux.md) records the decision.
 
 | Place | Allowed |
 | --- | --- |
 | Ordinary files in the home directory, and `~/.cache` | yes |
-| The user’s files in `/tmp` and `/dev/shm` | yes |
+| The user’s files in `/tmp` and `/dev/shm`, and those in `/run/user`, which have the same type | yes |
 | Files that packages install under `/usr` | yes |
 | `~/.ssh`, `~/.gnupg`, `~/.config` and other home files with a type of their own | no |
-| Home directories on NFS or Samba | with `use_nfs_home_dirs` or `use_samba_home_dirs` |
-| Drives with a FAT or exFAT file system | with `vtium_image_read_removable`, off by default |
+| Files on NFS or Samba | with `use_nfs_home_dirs` or `use_samba_home_dirs` |
+| FAT, exFAT and NTFS file systems, on removable and fixed drives | with `vtium_image_read_removable`, off by default |
 
-A program gets the same answer for a refused file as for a missing one. To allow images from FAT drives, run `sudo setsebool -P vtium_image_read_removable on`.
+**Network home directories lose the protection for `~/.ssh` and `~/.gnupg`.** Files on NFS and Samba normally share one type, so SELinux cannot tell a key from a picture there. The user’s file permissions still apply. The Tumbleweed image we tested has `use_nfs_home_dirs` on, and the Fedora 44 image has it off.
 
-Before the broker starts a helper for a file, it finds out who is logged in. It reads the owner of the session’s terminal, the control groups of the login process and of process 1, and logind’s session records. VTium refuses every file when it cannot read them.
+A program gets the same answer for a refused file as for a missing one. To allow images from USB drives, run `sudo setsebool -P vtium_image_read_removable on`.
+
+Before the broker starts a helper for a file, it finds out who is logged in. It reads the owner of the session’s terminal, the control groups of the login process and of process 1, and logind’s session records. Two of these rules reach further than VTium needs, because SELinux gives the things they cover one label. The broker may open any user’s terminal, SSH sessions included, where file ownership allows it. It may also read the other files in `/proc` of login processes and of process 1. VTium refuses every file when it cannot read them.
 
 The broker also uses the `kill` capability, because the helper runs under another account. Without it, a helper that hung kept running after its user logged out. The policy limits the signals to VTium’s own domains.
 
 ## What the guest checks
 
-The guest sends one image from each allowed place and one from `~/.ssh`, and compares VTium’s replies with [the expected list](../ci/native/images.expected). It turns each boolean on and off. Memory file systems with the labels of a FAT drive and an NFS share stand in for the real ones.
+The guest sends one image from each allowed place and one from `~/.ssh`, and compares VTium’s replies with [the expected list](../ci/native/images.expected). It turns each boolean on and off. Memory file systems with the labels of a FAT drive and of NFS and Samba shares stand in for the real ones. It checks that neither domain may read SSH keys, GnuPG keys or `~/.config`, and that the broker may not read home files. It also freezes the image helper, logs out and requires VTium to stop it.
+
+The upgrade guest starts from the published Alpha 18 packages, which [the pinned list](../ci/native/published.sha256) names, and checks that the upgrade changes the image helper’s label.
 
 
 The [guest test](../ci/native/packages) requires enforcement on each boot. It checks the service label, the login process, its parent broker, and the tester’s shell. The pinned images map the tester to `unconfined_t`. The drawing and session workers must have empty permitted, effective, and bounding capability sets with NoNewPrivs enabled. The guest checks for a stored descriptor and exercises the getty fallback on a free VT while the policy is installed.

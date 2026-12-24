@@ -94,7 +94,11 @@ gen_require(`
     type local_login_t, user_devpts_t, systemd_logind_var_run_t;
 ')
 # vtium opens the terminal for reading and writing to see who owns it.
+# The label covers every user's terminals, SSH sessions included. File
+# ownership still keeps the broker's accounts out of other users' ones.
 allow vtium_t user_devpts_t:chr_file { open read write getattr };
+# SELinux labels all of a process's files in /proc alike, so these two
+# rules cover more than the control group.
 allow vtium_t local_login_t:dir search_dir_perms;
 allow vtium_t local_login_t:file read_file_perms;
 # sd-login also reads the control group of process 1, to find where the
@@ -143,7 +147,8 @@ allow vtium_image_t { user_home_t cache_home_t }:file read_file_perms;
 allow vtium_image_t { user_home_t cache_home_t }:lnk_file read_lnk_file_perms;
 
 # Temporary files and shared memory, which the terminal also removes.
-allow vtium_image_t user_tmp_t:dir search_dir_perms;
+# Files in /run/user carry this label too.
+allow vtium_image_t user_tmp_t:dir { search_dir_perms write remove_name };
 allow vtium_image_t user_tmp_t:file { read_file_perms unlink };
 allow vtium_image_t { tmp_t tmpfs_t }:dir { search_dir_perms write remove_name };
 

@@ -57,10 +57,14 @@ Use Linux with KVM, QEMU, xorriso, Python 3.11 or newer, and the full vtium chec
 
 ```sh
 git -C "$upstream" fetch origin feat/a18-native-vm
+# The upgrade starts from the published packages.
+for tag in fedora-44-x86_64-v0.1.0-alpha.18-1 tumbleweed-x86_64-v0.1.0-alpha.18-1; do
+    gh release download "$tag" --repo vtium/vtium-rpm -p '*.rpm' -D "$work/published"
+done
 ci/test-native fedora "$upstream" "$images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2" \
-    "$work/fedora/trial/repository" "$work/boot-fedora"
+    "$work/fedora/trial/repository" "$work/published" "$work/boot-fedora"
 ci/test-native tumbleweed "$upstream" "$images/openSUSE-Tumbleweed-Minimal-VM.x86_64-1.0.0-Cloud-Snapshot20261219.qcow2" \
-    "$work/tumbleweed/trial/repository" "$work/boot-tumbleweed"
+    "$work/tumbleweed/trial/repository" "$work/published" "$work/boot-tumbleweed"
 ```
 
 Use a fresh output directory per run. The seed boot installs runtime dependencies from the distribution. Keep the test disks private. They contain a local test account. The seven offline boots use the shared [tier 3 guest probes](https://github.com/vtium/vtium/tree/bc927bf05642c52a645110d52f870b7dfbdfba11/tools/tier3/native) and the RPM adapter. Inspect each boot's serial logs and screenshots. The standalone RPM trial leaves release approval, graphical login, and security policy review open.
@@ -77,7 +81,7 @@ The stock image selects kmscon. VTium refuses to take its VTs. In the disposable
 
 ```sh
 ci/test-native fedora45-getty "$upstream" "$images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2" \
-    "$work/fedora/trial/repository" "$work/boot-fedora45"
+    "$work/fedora/trial/repository" "$work/published" "$work/boot-fedora45"
 ```
 
 ### Fedora removal and the RPM transaction lock

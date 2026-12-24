@@ -48,7 +48,13 @@ check_policy() {
     cmp /usr/bin/vtium /usr/libexec/vtium/vtium
     [[ ! /usr/bin/vtium -ef /usr/libexec/vtium/vtium ]]
     check_label /usr/bin/vtium-font-helper vtium_worker_exec_t
-    check_label /usr/bin/vtium-image vtium_image_exec_t
+    # The published package gives both helpers one label, so the upgrade
+    # has to change this one.
+    if [[ $1 == "$(cat candidate)" ]]; then
+        check_label /usr/bin/vtium-image vtium_image_exec_t
+    else
+        check_label /usr/bin/vtium-image vtium_worker_exec_t
+    fi
     for unit in /usr/lib/systemd/system/vtium*.service; do
         case "$unit" in
             */vtium@.service) check_label "$unit" vtium_direct_unit_t ;;
@@ -68,7 +74,7 @@ install_pair() {
     rpm -Uv /run/a18/*.rpm
 }
 expect_pair() {
-    check_policy
+    check_policy "$1"
     local pkg
     for pkg in vtium vtium-terminfo; do
         test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$pkg")" = "$1"
@@ -165,13 +171,54 @@ check_images() {
     while read -r name _ perm; do setsebool "$name" "$perm"; done <<<"$defaults"
     cat /tmp/image-results
     diff -u ./images.expected /tmp/image-results
-    # The broker must not gain what the helper has.
     ps -e -o label=,user=,args= | grep -F ':vtium_image_t:' | grep -F ' tester '
-    for perm in open read; do
-        selinux_check_access system_u:system_r:vtium_image_t:s0 unconfined_u:object_r:user_home_t:s0 file "$perm"
-        if selinux_check_access system_u:system_r:vtium_t:s0 unconfined_u:object_r:user_home_t:s0 file "$perm"; then return 1; fi
-        if selinux_check_access system_u:system_r:vtium_image_t:s0 unconfined_u:object_r:ssh_home_t:s0 file "$perm"; then return 1; fi
+    # The broker must not gain what the helper has, and neither may read
+    # home files with a type of their own.
+    may vtium_image_t user_home_t
+    may vtium_image_t cache_home_t
+    may_not vtium_image_t ssh_home_t gpg_secret_t config_home_t
+    may_not vtium_t user_home_t cache_home_t user_tmp_t ssh_home_t gpg_secret_t config_home_t
+}
+check_access() {
+    local target=unconfined_u:object_r:$2:s0
+    # An unknown type would look like a refusal.
+    printf %s "$target" >/sys/fs/selinux/context || { echo "Unknown type $2" >&2; exit 1; }
+    selinux_check_access "system_u:system_r:$1:s0" "$target" file "$3"
+}
+may() { check_access "$1" "$2" open; check_access "$1" "$2" read; }
+may_not() {
+    local domain=$1 type perm
+    shift
+    for type in "$@"; do
+        for perm in open read; do
+            if check_access "$domain" "$type" "$perm"; then
+                echo "$domain may $perm $type" >&2
+                return 1
+            fi
+        done
     done
+}
+
+# A helper that hangs as the user must not outlive the session. Freeze it
+# while it serves the session, then log out.
+freeze_helper() {
+    helper=$(pgrep -u tester -f '^/usr/bin/vtium-image')
+    [[ $helper =~ ^[0-9]+$ ]]
+    kill -STOP "$helper"
+}
+check_logout() {
+    local try
+    kill -HUP "$1"
+    for try in {1..25}; do
+        if [[ ! -e /proc/$helper ]]; then
+            echo "vtium stopped the frozen helper on poll $try"
+            return 0
+        fi
+        sleep 0.2
+    done
+    echo 'The frozen image helper outlived its session.' >&2
+    kill -KILL "$helper"
+    return 1
 }
 
 # The guided guest has one tester. Check the shell that made the proof
@@ -195,6 +242,7 @@ check_session() {
     check_worker "$broker" vtium-session
     if [[ $(cat phase) == login ]]; then
         check_images "$shell" "$broker"
+        freeze_helper
         check_autovt
     fi
     if [[ $(cat guest) == clean ]]; then
@@ -212,4 +260,5 @@ check_session() {
         done
         systemctl is-active getty@tty8.service
     fi
+    if [[ $(cat phase) == login ]]; then check_logout "$shell"; fi
 }

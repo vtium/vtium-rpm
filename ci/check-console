@@ -4,22 +4,22 @@ set -euo pipefail
 [[ -f /.dockerenv && -f /key.asc ]]
 if command -v rustc || command -v cargo || command -v cc; then exit 1; fi
 case "$2" in
-    original) first=17;;
-    fresh|unsigned|altered) first=18;;
+    original) first=17; revision=1;;
+    fresh|unsigned|altered) first=18; revision=2;;
     *) exit 2;;
 esac
 case "$1" in
     fedora)
         suffix=fc44
         config=/etc/yum.repos.d/vtium.repo
-        install=(dnf -y --repo=vtium install "vtium-0.1.0~alpha.$first-1.$suffix.x86_64")
+        install=(dnf -y --repo=vtium install "vtium-0.1.0~alpha.$first-$revision.$suffix.x86_64")
         upgrade=(dnf -y --repo=vtium upgrade vtium vtium-terminfo)
         remove=(dnf -y --repo=vtium remove vtium vtium-terminfo)
         ;;
     tumbleweed)
         suffix=tw
         config=/etc/zypp/repos.d/vtium.repo
-        install=(zypper --non-interactive install --repo vtium "vtium=0.1.0~alpha.$first-1.$suffix")
+        install=(zypper --non-interactive install --repo vtium "vtium=0.1.0~alpha.$first-$revision.$suffix")
         upgrade=(zypper --non-interactive update --repo vtium vtium vtium-terminfo)
         remove=(zypper --non-interactive --no-refresh remove vtium vtium-terminfo)
         ;;
@@ -61,13 +61,13 @@ if [[ $2 == unsigned || $2 == altered ]]; then
 fi
 (cd /repo && sha256sum --strict -c SHA256SUMS)
 rpmkeys --checksig /repo/*.rpm
-cp "/repo/vtium-0.1.0~alpha.18-1.$suffix.x86_64.rpm" /tmp/broken.rpm
+cp "/repo/vtium-0.1.0~alpha.18-2.$suffix.x86_64.rpm" /tmp/broken.rpm
 printf damaged >>/tmp/broken.rpm
 if rpmkeys --checksig /tmp/broken.rpm; then exit 1; fi
 
 check_pair() {
     for pkg in vtium vtium-terminfo; do
-        rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg" | grep -Fx "0.1.0~alpha.$1-1.$suffix"
+        rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg" | grep -Fx "0.1.0~alpha.$1-$2.$suffix"
     done
     for user in vtium vtium-session vtium-image; do id "$user"; done
     cmp /usr/bin/vtium /usr/libexec/vtium/vtium
@@ -83,13 +83,13 @@ check_pair() {
     if find /etc/systemd/system -lname '*vtium*' | grep .; then exit 1; fi
 }
 "${install[@]}"
-check_pair "$first"
+check_pair "$first" "$revision"
 /recipe/ci/test-policy-removal
 rpm -V vtium vtium-terminfo
 echo '# keep my edits' >>/etc/vtium/vtium.conf.example
 if [[ $2 == original ]]; then
     "${upgrade[@]}"
-    check_pair 18
+    check_pair 18 2
     grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example
 fi
 "${remove[@]}"
