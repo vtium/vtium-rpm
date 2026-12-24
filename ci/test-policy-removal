@@ -15,6 +15,7 @@ trap 'rmdir /run/systemd/system' EXIT
 # Use a file because the scriptlets read the process list in a subshell.
 ps() {
     if test -e active; then echo system_u:system_r:vtium_t:s0; fi
+    if test "$scenario" = helper; then echo system_u:system_r:vtium_image_t:s0; fi
     return 0
 }
 selinuxenabled() { return 0; }
@@ -52,6 +53,18 @@ scenario=replacement
 bash pre 0
 test ! -s actions
 echo "Kept the replacement provider's console links"
+
+# An image helper that outlives its console still needs the policy.
+scenario=helper
+for stage in pre post; do
+    : >actions
+    if bash "$stage" 0; then
+        echo "Removal continued with an image helper running at $stage" >&2
+        exit 1
+    fi
+    if grep -Fxq unload actions; then exit 1; fi
+done
+echo "Refused removal while an image helper runs"
 
 for scenario in disable-fails switching late; do
     : >actions

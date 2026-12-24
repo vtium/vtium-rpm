@@ -47,6 +47,9 @@ done
 %{_datadir}/terminfo/v/vtium
 
 %changelog
+* Wed Dec 23 2026 Aaron Bockelie <aaron@bockelie.com> - 0.1.0~alpha.18-2
+- Show images sent by file and shared memory under SELinux.
+
 * Mon Dec 21 2026 Aaron Bockelie <aaron@bockelie.com> - 0.1.0~alpha.18-1
 - Build the terminal entries from Alpha 18.
 

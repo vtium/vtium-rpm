@@ -2,7 +2,7 @@
 %global upstream 0.1.0-alpha.%{trial_alpha}
 %global debug_package %{nil}
 %global _build_id_links none
-%global settings PREFIX=/usr FEATURES="images logind gpu bidi libseat filters scroll-pan split session-processes" HWACCEL=on DISPLAY_BUFFERS=3 CARGO_BUILD_FLAGS=--frozen
+%global settings PREFIX=%{_prefix} FEATURES="images logind gpu bidi libseat filters scroll-pan split session-processes" HWACCEL=on DISPLAY_BUFFERS=3 CARGO_BUILD_FLAGS=--frozen
 Name:           vtium
 Version:        0.1.0~alpha.%{trial_alpha}
 %if 0%{?suse_version}
@@ -67,7 +67,10 @@ install -Dm644 -t "$XDG_CACHE_HOME/vtium/cullet-mono" %{SOURCE4} %{SOURCE5}
 
 %build
 mkdir policy
-cp %{SOURCE6} %{SOURCE7} policy/
+cp %{SOURCE6} policy/
+# Label the files where this build installs them.
+sed 's|^@PREFIX@/|%{_prefix}/|' %{SOURCE7} >policy/vtium.fc
+if grep -n @PREFIX@ policy/vtium.fc; then exit 1; fi
 make -C policy -f /usr/share/selinux/devel/Makefile vtium.pp
 # Use upstream Cargo profiles. Fedora overrides minspec with opt-level=3.
 export RUSTFLAGS="--remap-path-prefix=$PWD=/usr/src/vtium-%{upstream}"
@@ -137,9 +140,8 @@ if selinuxenabled; then
         esac
     }
     check_type /usr/libexec/vtium/vtium vtium_exec_t || exit 1
-    for file in /usr/bin/vtium-font-helper /usr/bin/vtium-image; do
-        check_type "$file" vtium_worker_exec_t || exit 1
-    done
+    check_type /usr/bin/vtium-font-helper vtium_worker_exec_t || exit 1
+    check_type /usr/bin/vtium-image vtium_image_exec_t || exit 1
     for file in /usr/lib/systemd/system/vtium*.service; do
         case "$file" in
             */vtium@.service) check_type "$file" vtium_direct_unit_t || exit 1 ;;
@@ -169,7 +171,7 @@ if [ "$1" -eq 0 ]; then
         if selinuxenabled; then
             contexts=$(ps -e -o label=) || exit 1
             case "$contexts" in
-                *:vtium_t:*)
+                *:vtium_t:*|*:vtium_image_t:*)
                     echo 'Stop the VTium consoles from a recovery login before removing the SELinux policy.' >&2
                     exit 1 ;;
             esac
@@ -199,7 +201,7 @@ if [ "$1" -eq 0 ]; then
         # the interval between the two scriptlets.
         contexts=$(ps -e -o label=) || exit 1
         case "$contexts" in
-            *:vtium_t:*)
+            *:vtium_t:*|*:vtium_image_t:*)
                 echo 'VTium started during removal. Keeping its SELinux policy active.' >&2
                 exit 1 ;;
         esac

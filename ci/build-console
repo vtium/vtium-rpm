@@ -19,10 +19,10 @@ rpm -q fontforge
 # Use each signed commit's timestamp and keep its build products separate.
 for alpha in 17 18; do
     case $alpha in
-        17) export SOURCE_DATE_EPOCH=1797743289 ;;
-        18) export SOURCE_DATE_EPOCH=1797903698 ;;
+        17) revision=1; export SOURCE_DATE_EPOCH=1797743289 ;;
+        18) revision=2; export SOURCE_DATE_EPOCH=1797903698 ;;
     esac
     export CARGO_TARGET_DIR=/work/target-$alpha
     rpmbuild -bb --define '_topdir /work' --define "_smp_mflags -j4" \
-        --define "trial_alpha $alpha" --define "revision 1" /recipe/vtium.spec
+        --define "trial_alpha $alpha" --define "revision $revision" /recipe/vtium.spec
 done
