@@ -63,14 +63,14 @@ name packaged /usr/share/vtium-test-image
 name temporary-file "$temp" t
 name shared-memory /image s
 name ssh-key "$home/.ssh/image"
+turn vtium_image_read_removable off
 name usb-off /run/media/tester/usb/image
 turn vtium_image_read_removable on
 name usb-on /run/media/tester/usb/image
-turn vtium_image_read_removable off
+turn use_nfs_home_dirs off
 name nfs-off /run/media/tester/nfs/image
 turn use_nfs_home_dirs on
 name nfs-on /run/media/tester/nfs/image
-turn use_nfs_home_dirs off
 exec 3>&-
 if [[ -e $temp ]]; then echo temporary-file left; else echo temporary-file gone; fi >>/tmp/image-results
 if [[ -e /dev/shm/image ]]; then echo shared-memory left; else echo shared-memory gone; fi >>/tmp/image-results

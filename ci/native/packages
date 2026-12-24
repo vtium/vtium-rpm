@@ -150,13 +150,19 @@ check_worker() {
 # so that it does not read vtium's replies. The guest makes the files as
 # root, so give each one the label that the tester's own file would get.
 check_images() {
-    local shell=$1 broker=$2 tty perm
+    local shell=$1 broker=$2 tty perm name defaults
+    # The distributions differ in their defaults. The test sets each boolean
+    # itself, and the guest goes back to its own setting afterwards.
+    defaults=$(getsebool use_nfs_home_dirs use_samba_home_dirs vtium_image_read_removable)
+    echo "$defaults"
+    grep -Fx "vtium_image_read_removable --> off" <<<"$defaults"
     tty=/dev/$(ps -o tty= -p "$shell" | tr -d ' ')
     [[ $tty == /dev/pts/* ]]
     bash ./images files
     kill -STOP "$shell"
     runuser -u tester -- bash ./images send <"$tty" >"$tty" || { kill -CONT "$shell"; return 1; }
     kill -CONT "$shell"
+    while read -r name _ perm; do setsebool "$name" "$perm"; done <<<"$defaults"
     cat /tmp/image-results
     diff -u ./images.expected /tmp/image-results
     # The broker must not gain what the helper has.
