@@ -186,16 +186,16 @@ check_access() {
     selinux_check_access "system_u:system_r:$1:s0" "$target" file "$3"
 }
 may() { check_access "$1" "$2" open; check_access "$1" "$2" read; }
+# Fedora lets every domain read a temporary file that it was handed open,
+# so a refusal is about opening the file.
 may_not() {
-    local domain=$1 type perm
+    local domain=$1 type
     shift
     for type in "$@"; do
-        for perm in open read; do
-            if check_access "$domain" "$type" "$perm"; then
-                echo "$domain may $perm $type" >&2
-                return 1
-            fi
-        done
+        if check_access "$domain" "$type" open; then
+            echo "$domain may open $type" >&2
+            return 1
+        fi
     done
 }
 
