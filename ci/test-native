@@ -67,7 +67,7 @@ for guest in "${guests[@]}"; do
         echo "$phase" >"$disc/phase"
         echo "$previous" >"$disc/previous"
         echo "$candidate" >"$disc/candidate"
-        cp "$tools"/{check,setup} "$ci/native/packages" "$disc/"
+        cp "$tools"/{check,setup} "$ci/native"/{packages,images,images.expected} "$disc/"
         case "$phase" in
             install|old|live)
                 ver=$candidate

@@ -86,3 +86,96 @@ files_pid_filetrans(vtium_t, vtium_run_t, dir, "vtium")
 manage_dirs_pattern(vtium_t, vtium_run_t, vtium_run_t)
 manage_files_pattern(vtium_t, vtium_run_t, vtium_run_t)
 manage_sock_files_pattern(vtium_t, vtium_run_t, vtium_run_t)
+
+# The broker finds out who is logged in before it lets a helper read a
+# file: from the owner of the session's terminal, the login process's
+# control group and logind's session and seat records.
+gen_require(`
+    type local_login_t, user_devpts_t, systemd_logind_var_run_t;
+')
+# vtium opens the terminal for reading and writing to see who owns it.
+allow vtium_t user_devpts_t:chr_file { open read write getattr };
+allow vtium_t local_login_t:dir search_dir_perms;
+allow vtium_t local_login_t:file read_file_perms;
+# sd-login also reads the control group of process 1, to find where the
+# sessions' groups begin.
+init_read_state(vtium_t)
+allow vtium_t systemd_logind_var_run_t:dir list_dir_perms;
+allow vtium_t systemd_logind_var_run_t:file read_file_perms;
+systemd_read_logind_sessions_files(vtium_t)
+
+# The image helper runs as the logged-in user in a domain of its own, so
+# that reading the user's files stays out of the root broker. vtium sets
+# no-new-privileges before it starts the helper. SELinux then changes the
+# domain only with nnp_transition.
+type vtium_image_t;
+type vtium_image_exec_t;
+domain_type(vtium_image_t)
+domain_entry_file(vtium_image_t, vtium_image_exec_t)
+role system_r types vtium_image_t;
+domtrans_pattern(vtium_t, vtium_image_exec_t, vtium_image_t)
+allow vtium_t vtium_image_t:process2 nnp_transition;
+# The helper runs under another account, so stopping one that hangs takes
+# the kill capability. The rule on processes still limits what the
+# console may signal to its own two domains.
+allow vtium_t vtium_image_t:process { signal sigkill signull };
+allow vtium_t self:capability kill;
+
+# Requests and images pass between the two over a socket and in memory
+# files. Each side receives the other's file open for writing as well.
+allow vtium_image_t vtium_t:unix_stream_socket { getattr read write };
+type vtium_image_tmpfs_t;
+files_tmpfs_file(vtium_image_tmpfs_t)
+fs_tmpfs_filetrans(vtium_image_t, vtium_image_tmpfs_t, file)
+allow vtium_image_t vtium_image_tmpfs_t:file { manage_file_perms map };
+allow vtium_t vtium_image_t:fd use;
+allow vtium_t vtium_image_tmpfs_t:file { rw_inherited_file_perms map };
+allow vtium_image_t vtium_tmpfs_t:file { rw_inherited_file_perms map };
+
+# Ordinary and cached files of the user's home directory. The interface
+# for all home content also covers the types of ~/.ssh and ~/.gnupg.
+gen_require(`
+    type user_home_dir_t, user_home_t, cache_home_t, user_tmp_t, tmp_t, tmpfs_t;
+')
+files_search_home(vtium_image_t)
+allow vtium_image_t { user_home_dir_t user_home_t cache_home_t }:dir search_dir_perms;
+allow vtium_image_t { user_home_t cache_home_t }:file read_file_perms;
+allow vtium_image_t { user_home_t cache_home_t }:lnk_file read_lnk_file_perms;
+
+# Temporary files and shared memory, which the terminal also removes.
+allow vtium_image_t user_tmp_t:dir search_dir_perms;
+allow vtium_image_t user_tmp_t:file { read_file_perms unlink };
+allow vtium_image_t { tmp_t tmpfs_t }:dir { search_dir_perms write remove_name };
+
+# Images that packages install.
+files_read_usr_files(vtium_image_t)
+fs_getattr_xattr_fs(vtium_image_t)
+fs_getattr_tmpfs(vtium_image_t)
+
+# Home directories on NFS and Samba follow the distribution's booleans.
+tunable_policy(`use_nfs_home_dirs',`
+    fs_search_nfs(vtium_image_t)
+    fs_read_nfs_files(vtium_image_t)
+    fs_read_nfs_symlinks(vtium_image_t)
+    fs_getattr_nfs(vtium_image_t)
+')
+tunable_policy(`use_samba_home_dirs',`
+    fs_search_cifs(vtium_image_t)
+    fs_read_cifs_files(vtium_image_t)
+    fs_read_cifs_symlinks(vtium_image_t)
+    fs_getattr_cifs(vtium_image_t)
+')
+
+## <desc>
+## <p>
+## Allow the VTium image helper to read images on removable media with a
+## FAT or exFAT file system
+## </p>
+## </desc>
+gen_tunable(vtium_image_read_removable, false)
+files_search_mnt(vtium_image_t)
+tunable_policy(`vtium_image_read_removable',`
+    fs_list_dos(vtium_image_t)
+    fs_read_dos_files(vtium_image_t)
+    fs_getattr_dos_fs(vtium_image_t)
+')

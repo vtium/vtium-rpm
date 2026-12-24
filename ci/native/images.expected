@@ -1,0 +1,14 @@
+inline OK
+home OK
+cache OK
+tmp OK
+packaged OK
+temporary-file OK
+shared-memory OK
+ssh-key EBADF:Failed to read image file
+usb-off EBADF:Failed to read image file
+usb-on OK
+nfs-off EBADF:Failed to read image file
+nfs-on OK
+temporary-file gone
+shared-memory gone
