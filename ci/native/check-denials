@@ -1,0 +1,22 @@
+#!/bin/bash
+# Compare the SELinux denials in the logs of guest boots with ci/native/denials,
+# the ones that the trials of Alpha 18 already showed.
+#
+#   ci/native/check-denials EVENTS...
+#
+# A line of the list names the source type, the target type, the class and the
+# permission. What the guest's own questions to the policy leave in the log
+# has no process, and does not count.
+set -euo pipefail
+export LC_ALL=C
+[[ $# -gt 0 ]]
+known=$(dirname "$(realpath "$0")")/denials
+found=$(cat -- "$@" | tr -d '\r' | grep -a 'denied  {' | grep -a 'pid=[0-9]' |
+    sed -E 's/.*denied  \{ ([^}]*) \}.*scontext=[^:]*:[^:]*:([^: ]*)[^ ]* tcontext=[^:]*:[^:]*:([^: ]*)[^ ]* tclass=([a-z0-9_]*).*/\2 \3 \4 \1/' |
+    sort -u) || true
+new=$(comm -23 <(printf '%s\n' "$found" | sed '/^$/d') <(sort -u "$known"))
+if [[ -n $new ]]; then
+    printf 'SELinux denies something new:\n%s\n' "$new" >&2
+    exit 1
+fi
+echo "No new denials in $# logs. Known ones: $(printf '%s\n' "$found" | sed '/^$/d' | wc -l)"
