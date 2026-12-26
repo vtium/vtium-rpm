@@ -1,0 +1,418 @@
+#!/bin/bash
+# One scenario of ci/test-packages, as root in a clean client with no network
+# and no compiler. /repo holds the signed test repository, /key.asc its key and
+# /published the packages of Alpha 18. The distribution's own package manager
+# resolves every dependency.
+set -euo pipefail
+[[ -f /.dockerenv && -f /key.asc && $# == 2 ]]
+if command -v rustc || command -v cargo || command -v cc; then exit 1; fi
+# shellcheck source=ci/suite.sh
+source /recipe/ci/suite.sh
+distro=$1
+scenario=$2
+case "$distro" in
+    fedora)
+        suffix=fc44
+        config=/etc/yum.repos.d/vtium.repo
+        manager=(dnf -y --repo=vtium)
+        install=("${manager[@]}" install)
+        install_alone=("${manager[@]}" --setopt=install_weak_deps=False install)
+        upgrade=("${manager[@]}" upgrade)
+        remove=("${manager[@]}" remove)
+        at() { echo "$1-$2.x86_64"; }
+        ;;
+    tumbleweed)
+        suffix=tw
+        config=/etc/zypp/repos.d/vtium.repo
+        manager=(zypper --non-interactive)
+        install=("${manager[@]}" install --repo vtium)
+        install_alone=("${manager[@]}" install --repo vtium --no-recommends)
+        upgrade=("${manager[@]}" update --repo vtium)
+        remove=("${manager[@]}" --no-refresh remove)
+        at() { echo "$1=$2"; }
+        # The container images and the Minimal-VM images of openSUSE carry a
+        # package that turns recommended packages off. A usual installation
+        # has none.
+        rpm -e zypp-no-recommends
+        ;;
+    *) exit 2;;
+esac
+mkdir /tmp/vtium
+cp -R /repo/. /tmp/vtium/
+cat >"$config" <<'REPO'
+[vtium]
+name=VTium rehearsal
+baseurl=file:///tmp/vtium
+enabled=1
+gpgcheck=1
+pkg_gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///key.asc
+REPO
+rpmkeys --import /key.asc
+
+# The packages, and the program whose spec makes each.
+packages=(vtium vtium-terminfo vtium-config vtium-tools vtium-tools-vt)
+program_of() {
+    case $1 in
+        vtium-terminfo) echo vtium ;;
+        vtium-tools-vt) echo vtium-tools ;;
+        *) echo "$1" ;;
+    esac
+}
+# full PACKAGE new|old: the version and release of the package that leaves
+# the rehearsal, or of the one before it.
+full() {
+    read_suite "$(program_of "$1")"
+    [[ $2 == new ]] || revision=0
+    echo "$version-$revision.$suffix"
+}
+fail() { echo "FAIL: $*" >&2; exit 1; }
+checked() { echo "checked: $*"; }
+run() {
+    echo "+ $*"
+    "$@" >/tmp/log 2>&1 || { cat /tmp/log; fail "$1 ended with an error"; }
+    cat /tmp/log
+}
+refused() {
+    echo "+ $*"
+    if "$@" >/tmp/log 2>&1; then cat /tmp/log; fail 'this must not work'; fi
+    cat /tmp/log
+}
+installed() { rpm -q "$1" >/dev/null 2>&1; }
+# has new|old PACKAGE...
+has() {
+    local which=$1 p
+    shift
+    for p; do
+        [[ $(rpm -q --qf '%{VERSION}-%{RELEASE}' "$p") == "$(full "$p" "$which")" ]] || fail "$p is not the $which one"
+        rpm -V "$p" >/tmp/changed || true
+        if grep -v ' c /etc/' /tmp/changed; then fail "$p has changed files"; fi
+    done
+    checked "installed: $*"
+}
+lacks() {
+    local p
+    for p; do if installed "$p"; then fail "$p is installed"; fi; done
+    checked "not installed: $*"
+}
+said() { tr -s ' \n' ' ' </tmp/log | grep -F -- "$1" >/dev/null || fail "the package manager did not say: $1"; }
+as_user() { setpriv --reuid 65534 --regid 65534 --clear-groups env HOME=/tmp "$@"; }
+
+# What Alpha 18's own check looked at, and still holds for the console.
+console_runs() {
+    local user
+    for user in vtium vtium-session vtium-image; do id "$user"; done
+    cmp /usr/bin/vtium /usr/libexec/vtium/vtium
+    [[ ! /usr/bin/vtium -ef /usr/libexec/vtium/vtium ]]
+    semodule -l | grep -E '^vtium([[:space:]]|$)'
+    vtium --version | grep '^features bidi filters gpu images libseat logind scroll-pan session-processes split$'
+    vtium check-config
+    infocmp -x xterm-vtium >/dev/null
+    test -x /usr/bin/login
+    test -e /usr/lib64/security/pam_systemd.so
+    test -e /usr/share/vtium/fonts/CulletMono-Regular.ttf
+    test -e /usr/lib/systemd/system/vtium@.service
+    if find /etc/systemd/system -lname '*vtium*' | grep .; then exit 1; fi
+    checked 'the console runs'
+}
+config_runs() {
+    local tool
+    for tool in vtium-config vtcfg 'vtium config'; do
+        # shellcheck disable=SC2086 # the last one is two words
+        as_user $tool --version | grep '^vtium-config [0-9]'
+    done
+    as_user vtium-config active | grep '^font'
+    if [[ ! -e /etc/vtium/vtium.conf ]]; then
+        # The defaults that vtium.spec builds the console with.
+        test "$(as_user vtium-config get display-buffers)" = $'display-buffers\t3\tdefault'
+        test "$(as_user vtium-config get hwaccel)" = $'hwaccel\ton\tdefault'
+    fi
+    # vtium's font helper answers for the preview.
+    as_user vtium-config preview terminus | tee /tmp/preview
+    grep -E '^terminus.*[1-9][0-9]* of ' /tmp/preview >/dev/null || fail 'vtium-config drew no font preview'
+    checked 'vtium-config runs under its three names and reads a font through the font helper'
+}
+tools_run() {
+    vtium-tools --version
+    vtium-tools help copy | grep -F copy >/dev/null
+    vtium-clipboard --help >/dev/null
+    vticlip --help >/dev/null
+    printf '\260\261\262' >/tmp/shades.ans
+    [[ $(vtium-tools art --print --width 3 /tmp/shades.ans) == *░▒▓* ]]
+    checked 'vtium-tools runs, and so do vtium-clipboard and vticlip'
+}
+# licenses PACKAGE PROGRAM...: the package holds the copyright notices of the
+# crates that each PROGRAM links, and its License tag names every license that
+# the notices take.
+licenses() {
+    local package=$1 file=/usr/share/licenses/$1/crate-notices.txt tag program license
+    shift
+    for program; do
+        grep "^- $program [0-9]" "$file" || fail "$file does not name $program"
+        grep -E "^Linked into: (.*, )?$program(,|\$)" "$file" >/dev/null || fail "$file lists no crate of $program"
+    done
+    tag=$(rpm -q --qf '%{LICENSE}' "$package")
+    sed -n 's/^License: //p' "$file" | sed 's/.*, taken under //; s/ AND /\n/g' | sort -u >/tmp/taken
+    [[ -s /tmp/taken ]]
+    while read -r license; do
+        [[ " ${tag// AND / } " == *" $license "* ]] || fail "the License tag of $package lacks $license"
+    done </tmp/taken
+    checked "the License tag of $package names the licenses of its crates"
+}
+# left WANT...: of the paths with one of our names that came since the start,
+# exactly these are left. The test's own files and the package managers'
+# records do not count.
+ours() {
+    find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /recipe -o -path /repo \
+        -o -path /published -o -path /var/cache -o -path /var/log -o -path /var/tmp -o -path /usr/lib/sysimage -o -path "$config" \
+        -o -path /var/lib/dnf -o -path /usr/share/terminfo \) \
+        -prune -o \( -name '*vtium*' -o -name 'vtcfg*' -o -name vticlip -o -name vt \) -print | LC_ALL=C sort
+}
+left() {
+    ours >/tmp/after
+    LC_ALL=C comm -13 /tmp/before /tmp/after >/tmp/left
+    [[ $(cat /tmp/left) == "$(printf '%s\n' "$@")" ]] || { cat /tmp/left; fail 'the removal left something else'; }
+}
+settings() {
+    printf '# mine\nfont-name=terminus\nno-hwaccel\n' >/etc/vtium/vtium.conf
+    # Every font of the package, no shader, and one shader turned off.
+    { echo '# my list'; ls /usr/share/vtium/fonts/*; echo '-/usr/share/vtium/shaders/glow.vtshader'; } >/etc/vtium/batch.conf
+    cp /etc/vtium/vtium.conf /etc/vtium/batch.conf /tmp/
+}
+kept() {
+    cmp /tmp/vtium.conf /etc/vtium/vtium.conf || fail 'vtium.conf changed'
+    head -n "$(wc -l </tmp/batch.conf)" /etc/vtium/batch.conf | cmp - /tmp/batch.conf || fail 'batch.conf lost a line'
+    checked 'vtium.conf and the lines of batch.conf stay'
+}
+activated() {
+    said 'vtium activate-shipped said:'
+    grep -Fxq /usr/share/vtium/shaders/roll.vtshader /etc/vtium/batch.conf || fail 'batch.conf lacks the new shaders'
+    if grep -Fx /usr/share/vtium/shaders/glow.vtshader /etc/vtium/batch.conf; then fail 'a shader that was turned off is on'; fi
+    checked 'batch.conf has the resources that the package newly ships'
+}
+
+# Each relation between the packages. A solver often reaches the same result
+# without one of them, so the scenarios below cannot see each one alone. The
+# versions of the shared libraries follow the distribution, and are left out,
+# and so are the accounts, which rpmbuild reads from the sysusers files.
+scenario_fields() {
+    local p file first=0.1.0~alpha.19
+    for p in "${packages[@]}"; do
+        file=$(echo /repo/"$p-$(full "$p" new)".*.rpm)
+        for field in requires recommends suggests supplements enhances conflicts obsoletes provides; do
+            rpm -qp "--$field" "$file" | sed "s/^/$field: /"
+        done | grep -vE '^requires: (rpmlib|config|rtld)\(|^requires: lib(c|m|gcc_s|udev|xkbcommon|seat|systemd)\.so|^provides: (user|group)\(' |
+            sed 's/ *$//' | sort -u >/tmp/fields
+        case $p in
+        vtium)
+            cat <<END
+requires: /bin/sh
+requires: /usr/bin/login
+requires: /usr/bin/systemd-sysusers
+requires: libEGL.so.1()(64bit)
+requires: libgbm.so.1()(64bit)
+requires: grep
+requires: policycoreutils
+requires: selinux-policy-targeted
+requires: systemd
+requires: vtium-terminfo = $(full vtium new)
+recommends: vtium-config
+recommends: vtium-tools
+provides: config(vtium) = $(full vtium new)
+provides: vtium(x86-64) = $(full vtium new)
+provides: vtium-console = $(full vtium new)
+END
+            if [[ $distro == fedora ]]; then
+                printf 'requires: %s\n' systemd-pam libselinux-utils procps-ng /usr/bin/bash
+            else
+                printf 'requires: %s\n' selinux-tools procps /usr/bin/env
+            fi
+            ;;
+        vtium-config)
+            cat <<END
+requires: vtium >= $first
+conflicts: vtium < $first
+provides: vtium-config(x86-64) = $(full vtium-config new)
+END
+            ;;
+        vtium-tools)
+            cat <<END
+recommends: (vtium-tools-vt or /usr/bin/vt)
+conflicts: vtium < $first
+provides: vtium-tools(x86-64) = $(full vtium-tools new)
+END
+            ;;
+        vtium-tools-vt) echo "requires: vtium-tools = $(full vtium-tools new)" ;;
+        esac >/tmp/expected
+        echo "provides: $p = $(full "$p" new)" >>/tmp/expected
+        sort -u /tmp/expected | diff - /tmp/fields || fail "$p has other relations than expected"
+        checked "the relations of $p"
+    done
+}
+
+# The client refuses an index that was changed after it was signed.
+scenario_altered() {
+    echo >>/tmp/vtium/repodata/repomd.xml
+    refused "${install[@]}" vtium
+    grep -Eiq 'repomd.xml GPG signature verification error|Signature verification failed for .*repomd.xml' /tmp/log
+    lacks "${packages[@]}"
+}
+# Here /repo is a signed index of packages without a signature.
+scenario_unsigned() {
+    refused "${install[@]}" vtium
+    grep -Eiq 'unsigned|not signed|no signature' /tmp/log
+    lacks "${packages[@]}"
+}
+scenario_signatures() {
+    (cd /repo && sha256sum --strict -c SHA256SUMS)
+    rpmkeys --checksig /repo/*.rpm
+    cp "/repo/vtium-$(full vtium new).x86_64.rpm" /tmp/broken.rpm
+    printf damaged >>/tmp/broken.rpm
+    if rpmkeys --checksig /tmp/broken.rpm; then fail 'rpmkeys accepts a damaged package'; fi
+    checked 'the signatures'
+}
+
+# The console without the packages that it recommends, set up by hand.
+scenario_alone() {
+    run "${install_alone[@]}" vtium
+    has new vtium vtium-terminfo
+    lacks vtium-config vtium-tools vtium-tools-vt
+    console_runs
+    licenses vtium vtium vtium-font-helper vtium-image
+    /recipe/ci/test-policy-removal
+    printf '# written by hand\nfont-name=terminus\nno-hwaccel\n' >/etc/vtium/vtium.conf
+    vtium check-config
+    checked 'vtium accepts a vtium.conf written by hand'
+    local status=0
+    vtium config >/tmp/log 2>&1 || status=$?
+    [[ $status == 1 ]] || fail "vtium config ended with $status"
+    said /usr/bin/vtium-config
+    checked "vtium config without vtium-config says: $(tr '\n' ' ' </tmp/log)"
+    echo 'no-such-setting=1' >>/etc/vtium/vtium.conf
+    refused vtium check-config
+    echo '# keep my edits' >>/etc/vtium/vtium.conf.example
+    run "${remove[@]}" vtium vtium-terminfo
+    lacks "${packages[@]}"
+    grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example.rpmsave
+    semodule -l >/tmp/modules
+    if grep -E '^vtium([[:space:]]|$)' /tmp/modules; then fail 'the SELinux module is left'; fi
+    left /etc/vtium /etc/vtium/vtium.conf /etc/vtium/vtium.conf.example.rpmsave
+    checked 'the removal leaves the files that a person wrote, and nothing else'
+}
+
+# What a person gets who asks for vtium.
+scenario_everything() {
+    run "${install[@]}" vtium
+    has new "${packages[@]}"
+    console_runs
+    config_runs
+    tools_run
+    vt help copy | grep -F 'vt copy' >/dev/null
+    checked 'vt runs'
+    licenses vtium-config vtium-config
+    licenses vtium-tools vtium-tools
+    run "${remove[@]}" "${packages[@]}"
+    lacks "${packages[@]}"
+    left
+    checked 'the removal leaves nothing'
+}
+
+# Another package holds /usr/bin/vt. Neither distribution has one, so
+# ci/sign-test makes it.
+scenario_vt_taken() {
+    local other=/repo/other/other-vt-1-1.noarch.rpm
+    run "${install[@]}" "$other"
+    run "${install[@]}" vtium
+    has new vtium vtium-config vtium-tools
+    lacks vtium-tools-vt
+    [[ $(vt) == 'another vt' ]] || fail 'the other vt changed'
+    vtium-tools --version
+    checked 'vtium installs beside another vt'
+    refused "${install[@]}" vtium-tools-vt
+    said /usr/bin/vt
+    said other-vt
+    [[ $(vt) == 'another vt' ]] || fail 'the other vt changed'
+    checked 'vtium-tools-vt is refused, and the message names the file and its owner'
+    run "${remove[@]}" "${packages[@]:0:4}" other-vt
+    run "${install[@]}" vtium "$other"
+    has new vtium vtium-config vtium-tools
+    [[ $(vt) == 'another vt' ]] || fail 'the other vt changed'
+    checked 'vtium and another vt install in one step'
+}
+
+# From one build to the next, with settings of the person's own.
+scenario_upgrade() {
+    local p old=()
+    for p in vtium vtium-config vtium-tools; do old+=("$(at "$p" "$(full "$p" old)")"); done
+    run "${install[@]}" "${old[@]}"
+    has old "${packages[@]}"
+    settings
+    echo '# keep my edits' >>/etc/vtium/vtium.conf.example
+    run "${upgrade[@]}"
+    has new "${packages[@]}"
+    kept
+    grep -Fx '# keep my edits' /etc/vtium/vtium.conf.example
+    activated
+    said 'Running sessions keep the old build'
+    vtium check-config
+    config_runs
+    tools_run
+}
+# The console alone stays alone. zypper asks for the recommended packages again
+# with each upgrade, so a person who leaves them out there locks them.
+scenario_upgrade_alone() {
+    if [[ $distro == tumbleweed ]]; then run zypper addlock vtium-config vtium-tools; fi
+    run "${install_alone[@]}" "$(at vtium "$(full vtium old)")"
+    has old vtium vtium-terminfo
+    # vtium reads batch.conf only when root alone can write it. The command
+    # then ends with status 0 and changes nothing.
+    settings
+    chmod 666 /etc/vtium/batch.conf
+    run "${upgrade[@]}"
+    has new vtium vtium-terminfo
+    lacks vtium-config vtium-tools vtium-tools-vt
+    cmp /tmp/batch.conf /etc/vtium/batch.conf
+    vtium activate-shipped
+    said 'vtium activate-shipped said:'
+    if grep -iE 'activated|new resources are|were activated' /tmp/log; then fail 'the upgrade claims a success'; fi
+    if grep -F 'The command failed' /tmp/log; then fail 'the upgrade claims a failure'; fi
+    checked 'the upgrade repeats what vtium says about a batch.conf that it does not use'
+}
+
+# Alpha 18 holds the files of the new packages. Each of them refuses to stand
+# beside it, whatever tool installs it.
+scenario_beside_alpha18() {
+    rpmkeys --import /recipe/ci/release.asc
+    run "${install[@]}" /published/*.rpm
+    local p
+    for p in vtium-config vtium-tools; do
+        refused rpm -i --test "/repo/$p-$(full "$p" new).x86_64.rpm"
+        said "vtium < 0.1.0~alpha.19 conflicts with $p"
+        checked "$p is refused beside Alpha 18"
+    done
+}
+# The release notes of Alpha 19 say to remove vtium and install it again.
+# When nobody has Alpha 18 any more, delete this scenario, the one before it
+# and ci/published.sha256.
+scenario_reinstall_over_alpha18() {
+    rpmkeys --import /recipe/ci/release.asc
+    run "${install[@]}" /published/*.rpm
+    settings
+    echo '# my own set' >>/etc/vtium/fonts/console/terminus.vtfrit
+    run "${remove[@]}" vtium vtium-terminfo
+    lacks "${packages[@]}"
+    run "${install[@]}" vtium
+    has new "${packages[@]}"
+    kept
+    activated
+    grep -Fx '# my own set' /etc/vtium/fonts/console/terminus.vtfrit.rpmsave
+    checked 'an edited font set stays as .rpmsave'
+    console_runs
+    config_runs
+    tools_run
+}
+
+ours >/tmp/before
+"scenario_$scenario"
+echo "$scenario passed on $distro"

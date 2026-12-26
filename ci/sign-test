@@ -21,3 +21,26 @@ rpmsign --define "_openpgp_sign_id $key" --addsign ./*.rpm
 createrepo_c .
 gpg --batch --armor --detach-sign -u "$key" repodata/repomd.xml
 sha256sum ./*.rpm > SHA256SUMS
+# A package from elsewhere that holds a command named vt, for the test of
+# vtium-tools-vt. It stays out of the index.
+mkdir /out/other
+cat >/tmp/other-vt.spec <<'SPEC'
+Name: other-vt
+Version: 1
+Release: 1
+Summary: Another program named vt
+License: MIT
+BuildArch: noarch
+%description
+Another program named vt.
+%install
+mkdir -p %{buildroot}/usr/bin
+printf '#!/bin/sh\necho another vt\n' >%{buildroot}/usr/bin/vt
+chmod 755 %{buildroot}/usr/bin/vt
+%files
+/usr/bin/vt
+SPEC
+rpmbuild -bb --quiet --define '_topdir /tmp/other' --define '_rpmdir /out/other' /tmp/other-vt.spec
+mv /out/other/noarch/other-vt-1-1.noarch.rpm /out/other/
+rmdir /out/other/noarch
+rpmsign --define "_openpgp_sign_id $key" --addsign /out/other/other-vt-1-1.noarch.rpm

@@ -1,28 +1,37 @@
 #!/bin/bash
+# Test ci/artifact on small files that stand in for the packages.
 set -euo pipefail
 ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 for distro in fedora tumbleweed; do
-    suffix=fc44
-    if [[ $distro == tumbleweed ]]; then suffix=tw; fi
-    mkdir "$work/$distro"
+    mkdir -p "$work/$distro/input"
     cd "$work/$distro"
-    mkdir input
-    for release in 17-1 18-2; do
-        ver=0.1.0~alpha.$release.$suffix
-        echo console > "input/vtium-$ver.x86_64.rpm"
-        echo entry > "input/vtium-terminfo-$ver.noarch.rpm"
+    for program in "${programs[@]}"; do
+        read_target "$program" "$distro"
+        for name in "${native[@]}"; do
+            echo "$name" >"input/$name"
+            # The build that the tests upgrade from.
+            echo old >"input/${name/-$revision./-0.}"
+        done
     done
     (cd input; sha256sum ./*.rpm > SHA256SUMS)
     touch input/test.asc input/other.rpm
-    "$ci/artifact" "$distro" input output
-    (cd output; sha256sum --strict -c SHA256SUMS)
-    test "$(find output -type f | wc -l)" = 4
-    test -f "output/vtium-$ver.x86_64.rpm"
-    test -f "output/vtium-terminfo-$ver.noarch.rpm"
-    grep -q 'Unsigned' output/README.txt
-    echo changed >> "input/vtium-$ver.x86_64.rpm"
-    if "$ci/artifact" "$distro" input bad 2>/dev/null; then exit 1; fi
-    test ! -e bad
+    for program in "${programs[@]}"; do
+        read_target "$program" "$distro"
+        "$ci/artifact" "$program" "$distro" input "$program"
+        (cd "$program"; sha256sum --strict --quiet -c SHA256SUMS)
+        test "$(cd "$program"; LC_ALL=C; printf '%s\n' *)" = "$(printf '%s\n' README.txt SHA256SUMS "${native[@]}" | LC_ALL=C sort)"
+        for name in "${native[@]}"; do test "$(cat "$program/$name")" = "$name"; done
+        grep -q '^Unsigned' "$program/README.txt"
+        echo changed >>"input/${native[0]}"
+        if "$ci/artifact" "$program" "$distro" input bad 2>/dev/null; then
+            echo "artifact took a changed ${native[0]}" >&2
+            exit 1
+        fi
+        test ! -e bad
+    done
 done
+echo 'test-artifact: each program exports its own packages, at the present revision'

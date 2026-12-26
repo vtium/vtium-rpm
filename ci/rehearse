@@ -1,29 +1,44 @@
 #!/bin/bash
-# Build and sign in separate containers. Only the public key reaches the client.
+# Build the packages for one distribution, sign copies with a test key and try
+# them on clean clients. Each step runs in a container of its own, offline.
+#
+#   ci/rehearse fedora|tumbleweed INPUTS NEW_DIRECTORY
+#
+# INPUTS is what ci/fetch-inputs filled. The variables FEDORA_BUILDER,
+# FEDORA_CLIENT, SUSE_BUILDER and SUSE_CLIENT name the images. CONSOLE.md says
+# how to build them. JOBS is how many compilers run at once, 4 by default.
 set -euo pipefail
-cd "$(dirname "$0")/.."
 if [[ $# != 3 ]]; then
-    echo "Usage: ci/rehearse fedora|tumbleweed SOURCE.tar.gz NEW_OUTPUT_DIR" >&2
+    echo 'usage: ci/rehearse fedora|tumbleweed INPUTS NEW_DIRECTORY' >&2
     exit 2
 fi
-source_file=$(realpath -e "$2")
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
 case "$1" in
-    fedora) build=${FEDORA_BUILDER:?}; base=fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e;;
-    tumbleweed) build=${SUSE_BUILDER:?}; base=opensuse/tumbleweed@sha256:a29eb2c8b515522b949d3d099a4cd825fb9a4ccb73e884141a74b45fbe24b83c;;
+    fedora) builder=${FEDORA_BUILDER:?}; client=${FEDORA_CLIENT:?};;
+    tumbleweed) builder=${SUSE_BUILDER:?}; client=${SUSE_CLIENT:?};;
     *) exit 2;;
 esac
-mkdir "$3"
-out=$(realpath "$3")
-mkdir "$out"/{unsigned,repository,negative}
-run=(docker run --rm --pull=never --network none -v "$PWD/ci:/recipe/ci:ro"
-     -v "$PWD/vtium-terminfo.spec:/recipe/vtium-terminfo.spec:ro")
-user=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
-"${run[@]}" "${user[@]}" -v "$source_file:/source:ro" -v "$out/unsigned:/out" "$build" /recipe/ci/build
-"${run[@]}" "${user[@]}" -v "$out/unsigned:/input:ro" -v "$out/repository:/out" \
-    -v "$out/negative:/negative" "${FEDORA_BUILDER:?}" /recipe/ci/sign-test
-for mode in altered unsigned original; do
-    repo=repository
-    if [[ $mode == unsigned ]]; then repo=negative; fi
-    "${run[@]}" -v "$out/$repo:/repo:ro" -v "$out/repository/test.asc:/key.asc:ro" \
-        "$base" /recipe/ci/check-client "$1" "$mode"
+inputs=$(realpath -e "$2")
+for program in "${programs[@]}"; do
+    read_suite "$program"
+    if [[ $trial == yes ]]; then
+        echo "$program $upstream is a trial, with no signed tag to check"
+    else
+        "$ci/verify" "$program" "$inputs/$program"
+    fi
 done
+mkdir -m700 "$3"
+out=$(realpath "$3")
+# Resolve the images once, so that a later tag changes nothing here.
+builder=$(docker image inspect --format '{{.Id}}' "$builder")
+client=$(docker image inspect --format '{{.Id}}' "$client")
+signer=$(docker image inspect --format '{{.Id}}' "${FEDORA_BUILDER:?}")
+printf 'builder %s\nclient %s\nsigner %s\n' "$builder" "$client" "$signer" >"$out/images"
+mkdir "$out/build"
+docker run --rm --network none --pull=never --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-4}" \
+    -v "$ci/..:/recipe:ro" -v "$inputs:/input:ro" -v "$out/build:/work" "$builder" \
+    nice -n 19 /recipe/ci/build-suite
+FEDORA_BUILDER="$signer" FEDORA_CLIENT="$client" SUSE_CLIENT="$client" \
+    "$ci/test-packages" "$1" "$out/build/RPMS" "$inputs/published" "$out/trial"

@@ -1,0 +1,72 @@
+#!/bin/bash
+# Sign copies of the packages with a test key, and try them on clean clients.
+#
+#   ci/test-packages fedora|tumbleweed RPMS PUBLISHED NEW_DIRECTORY [SCENARIO...]
+#
+# RPMS is the folder that ci/build-suite wrote. PUBLISHED holds the published
+# Alpha 18 packages. Each scenario of ci/check-packages runs in a container of
+# its own. All of them run, and the last line says how many failed.
+set -euo pipefail
+if [[ $# -lt 4 ]]; then
+    echo 'usage: ci/test-packages fedora|tumbleweed RPMS PUBLISHED NEW_DIRECTORY [SCENARIO...]' >&2
+    exit 2
+fi
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
+case "$1" in
+    fedora) suffix=fc44; runtime=${FEDORA_CLIENT:?};;
+    tumbleweed) suffix=tw; runtime=${SUSE_CLIENT:?};;
+    *) exit 2;;
+esac
+distro=$1
+built=$(realpath -e "$2")
+published=$(realpath -e "$3")
+mkdir "$4"
+out=$(realpath "$4")
+shift 4
+scenarios=("$@")
+if [[ $# == 0 ]]; then
+    mapfile -t scenarios < <(sed -n 's/^scenario_\([a-z0-9_]*\)() {.*/\1/p' "$ci/check-packages")
+fi
+mkdir "$out"/{unsigned,repository,negative,published,logs}
+for program in "${programs[@]}"; do
+    read_suite "$program"
+    for number in 0 "$revision"; do
+        rpm_names "$program" "$version" "$number.$suffix"
+        for name in "${rpms[@]}"; do
+            arch=${name%.rpm}
+            cp "$built/${arch##*.}/$name" "$out/unsigned/"
+        done
+    done
+done
+(cd "$out/unsigned"; sha256sum ./*.rpm > SHA256SUMS)
+grep -F ".$suffix." "$ci/published.sha256" >"$out/published/SHA256SUMS"
+while read -r _ name; do cp "$published/$name" "$out/published/"; done <"$out/published/SHA256SUMS"
+(cd "$out/published"; sha256sum --strict -c SHA256SUMS)
+run=(docker run --rm --pull=never --network none -v "$ci:/recipe/ci:ro")
+"${run[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$out/unsigned:/input:ro" -v "$out/repository:/out" -v "$out/negative:/negative" \
+    "${FEDORA_BUILDER:?}" /recipe/ci/sign-test
+failed=()
+for scenario in "${scenarios[@]}"; do
+    repo=repository
+    if [[ $scenario == unsigned ]]; then repo=negative; fi
+    echo "=== $distro: $scenario"
+    if "${run[@]}" -v "$out/$repo:/repo:ro" -v "$out/repository/test.asc:/key.asc:ro" \
+        -v "$out/published:/published:ro" "$runtime" \
+        nice -n 19 /recipe/ci/check-packages "$distro" "$scenario" >"$out/logs/$scenario" 2>&1 &&
+        grep -Fxq "$scenario passed on $distro" "$out/logs/$scenario"; then
+        grep '^checked: ' "$out/logs/$scenario" || true
+        echo "ok   $scenario"
+    else
+        tail -n 60 "$out/logs/$scenario"
+        echo "FAIL $scenario"
+        failed+=("$scenario")
+    fi
+done
+if [[ ${#failed[@]} -gt 0 ]]; then
+    echo "test-packages: ${#failed[@]} of ${#scenarios[@]} scenarios failed on $distro: ${failed[*]}" >&2
+    exit 1
+fi
+echo "test-packages: all ${#scenarios[@]} scenarios passed on $distro"

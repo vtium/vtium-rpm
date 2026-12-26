@@ -1,42 +1,61 @@
 #!/bin/bash
-# Run in a disposable offline builder. Each source has its own Cargo tree.
+# Build the packages against the distribution's own libraries. ci/rehearse
+# runs this in a container with no network and no signing key.
+#
+#   ci/build-suite [PROGRAM...]
+#
+# /recipe holds this repository, /input the files that ci/suite.tsv names, in
+# one folder for each program and in fonts/, and /work is empty. The packages
+# go to /work/RPMS.
+#
+# Each program is built twice from the same files, at revision 0 and at the
+# revision of ci/suite.tsv. Only the second one leaves the rehearsal. The
+# other one is there to be upgraded.
 set -euo pipefail
 [[ -f /.dockerenv && $UID != 0 ]]
+# shellcheck source=ci/suite.sh
+source /recipe/ci/suite.sh
+[[ $# -gt 0 ]] || set -- "${programs[@]}"
 jobs=${JOBS:-4}
-[[ $jobs =~ ^[1-6]$ ]]
-export CARGO_PROFILE_MINSPEC_LTO=thin CARGO_BUILD_JOBS="$jobs" CARGO_NET_OFFLINE=true
+[[ $jobs =~ ^[1-9][0-9]*$ ]]
+# Fat LTO hits an LLVM error in doubled_glyph on Fedora.
+export CARGO_PROFILE_MINSPEC_LTO=thin
+export CARGO_BUILD_JOBS="$jobs" CARGO_NET_OFFLINE=true
 export CARGO_HOME=/work/cargo XDG_CACHE_HOME=/work/cache
 mkdir -p /work/SOURCES
 cd /work/SOURCES
-for name in "$@"; do
-    case "$name" in vtium|vtium-config|vtium-tools) ;; *) exit 2;; esac
-    row=$(awk -F '\t' -v n="$name" '$1==n {print; i++} END {if (i!=1) exit 1}' /recipe/ci/suite.tsv)
-    IFS=$'\t' read -r _ upstream version revision commit epoch sums <<<"$row"
-    [[ $commit =~ ^[a-f0-9]{40}$ && $revision =~ ^[1-9][0-9]*$ && $epoch =~ ^[0-9]+$ ]]
-    [[ $upstream =~ ^[0-9][a-zA-Z0-9.+-]*$ && $version =~ ^[0-9][a-zA-Z0-9.~]*$ ]]
-    split=0.1.0~alpha.19
-    if [[ $upstream == *+* ]]; then
-        [[ $upstream == *+"${commit:0:12}" && $version == "$split~trial" ]]
-        split+='~'
-    else
-        [[ $version == "${upstream/-/~}" ]]
-    fi
-    echo "$sums  /input/$name/SHA256SUMS" | sha256sum -c --strict -
-    for file in "$name-$upstream"{.tar.gz,-vendor.tar.zst,-dependencies.tsv}; do
+rustc -V
+cargo -V
+rpm -q fontforge
+for name; do
+    read_suite "$name"
+    ls -l "/input/$name"
+    echo "$sums  /input/$name/SHA256SUMS" | sha256sum --strict -c -
+    for file in "${files[@]}"; do
         cp "/input/$name/$file" .
-        sha256sum "$file" | grep -Fxf - "/input/$name/SHA256SUMS"
+        sha256sum -- "$file" | grep -Fxf - "/input/$name/SHA256SUMS"
     done
     if [[ $name == vtium ]]; then
         cp /recipe/selinux/vtium.{te,fc} .
         while IFS=$'\t' read -r file digest _; do
-            [[ $file == vtium-* ]] && continue
             cp "/input/fonts/$file" .
             echo "$digest  $file" | sha256sum --strict -c -
-        done </recipe/ci/inputs.tsv
+        done </recipe/ci/fonts.tsv
     fi
+    # The source commit's time, and Cargo's own folder for each program.
     export SOURCE_DATE_EPOCH="$epoch" CARGO_TARGET_DIR="/work/target-$name"
-    rpmbuild -bb --define '_topdir /work' --define "_smp_mflags -j$jobs" \
-        --define "upstream $upstream" --define "package_version $version" \
-        --define "revision $revision" --define "split_version $split" \
-        "/recipe/$name.spec"
+    build=(rpmbuild -bb --define '_topdir /work' --define "_smp_mflags -j$jobs"
+        --define "upstream $upstream" --define "package_version $version")
+    for number in 0 "$revision"; do
+        "${build[@]}" --define "revision $number" "/recipe/$name.spec"
+    done
+    if [[ $name == vtium-tools ]]; then
+        # The switch that puts vt back into vtium-tools still works.
+        "${build[@]}" --define "revision $revision" --define '_rpmdir /work/without-vt' \
+            --without vt_package "/recipe/$name.spec"
+        rpm -qpl /work/without-vt/*/*.rpm | grep -Fx /usr/bin/vt
+        [[ $(find /work/without-vt -name '*.rpm' | wc -l) == 1 ]]
+        rpm -qp --obsoletes /work/without-vt/*/*.rpm | grep '^vtium-tools-vt < '
+        rpm -qp --recommends /work/without-vt/*/*.rpm | wc -l | grep -Fx 0
+    fi
 done

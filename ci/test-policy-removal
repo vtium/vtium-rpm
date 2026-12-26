@@ -6,8 +6,12 @@ test -f /.dockerenv
 test ! -e /run/systemd/system
 work=$(mktemp -d)
 cd "$work"
-command rpm -q --qf '%{PREUN}' vtium >pre
-command rpm -q --qf '%{POSTUN}' vtium >post
+# Ubuntu's shellcheck takes this rpm for the function below.
+# shellcheck disable=SC2218
+{
+    command rpm -q --qf '%{PREUN}' vtium >pre
+    command rpm -q --qf '%{POSTUN}' vtium >post
+}
 mkdir -p /run/systemd/system
 trap 'rmdir /run/systemd/system' EXIT
 
