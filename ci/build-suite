@@ -1,0 +1,42 @@
+#!/bin/bash
+# Run in a disposable offline builder. Each source has its own Cargo tree.
+set -euo pipefail
+[[ -f /.dockerenv && $UID != 0 ]]
+jobs=${JOBS:-4}
+[[ $jobs =~ ^[1-6]$ ]]
+export CARGO_PROFILE_MINSPEC_LTO=thin CARGO_BUILD_JOBS="$jobs" CARGO_NET_OFFLINE=true
+export CARGO_HOME=/work/cargo XDG_CACHE_HOME=/work/cache
+mkdir -p /work/SOURCES
+cd /work/SOURCES
+for name in "$@"; do
+    case "$name" in vtium|vtium-config|vtium-tools) ;; *) exit 2;; esac
+    row=$(awk -F '\t' -v n="$name" '$1==n {print; i++} END {if (i!=1) exit 1}' /recipe/ci/suite.tsv)
+    IFS=$'\t' read -r _ upstream version revision commit epoch sums <<<"$row"
+    [[ $commit =~ ^[a-f0-9]{40}$ && $revision =~ ^[1-9][0-9]*$ && $epoch =~ ^[0-9]+$ ]]
+    [[ $upstream =~ ^[0-9][a-zA-Z0-9.+-]*$ && $version =~ ^[0-9][a-zA-Z0-9.~]*$ ]]
+    split=0.1.0~alpha.19
+    if [[ $upstream == *+* ]]; then
+        [[ $upstream == *+"${commit:0:12}" && $version == "$split~trial" ]]
+        split+='~'
+    else
+        [[ $version == "${upstream/-/~}" ]]
+    fi
+    echo "$sums  /input/$name/SHA256SUMS" | sha256sum -c --strict -
+    for file in "$name-$upstream"{.tar.gz,-vendor.tar.zst,-dependencies.tsv}; do
+        cp "/input/$name/$file" .
+        sha256sum "$file" | grep -Fxf - "/input/$name/SHA256SUMS"
+    done
+    if [[ $name == vtium ]]; then
+        cp /recipe/selinux/vtium.{te,fc} .
+        while IFS=$'\t' read -r file digest _; do
+            [[ $file == vtium-* ]] && continue
+            cp "/input/fonts/$file" .
+            echo "$digest  $file" | sha256sum --strict -c -
+        done </recipe/ci/inputs.tsv
+    fi
+    export SOURCE_DATE_EPOCH="$epoch" CARGO_TARGET_DIR="/work/target-$name"
+    rpmbuild -bb --define '_topdir /work' --define "_smp_mflags -j$jobs" \
+        --define "upstream $upstream" --define "package_version $version" \
+        --define "revision $revision" --define "split_version $split" \
+        "/recipe/$name.spec"
+done

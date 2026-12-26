@@ -1,10 +1,13 @@
-%{!?trial_alpha:%global trial_alpha 18}
+# ci/build-console still rehearses the two earlier monolithic releases.
+%if 0%{?trial_alpha}
 %global upstream 0.1.0-alpha.%{trial_alpha}
+%global package_version 0.1.0~alpha.%{trial_alpha}
+%endif
 %global debug_package %{nil}
 %global _build_id_links none
 %global settings PREFIX=%{_prefix} FEATURES="images logind gpu bidi libseat filters scroll-pan split session-processes" HWACCEL=on DISPLAY_BUFFERS=3 CARGO_BUILD_FLAGS=--frozen
 Name:           vtium
-Version:        0.1.0~alpha.%{trial_alpha}
+Version:        %{package_version}
 %if 0%{?suse_version}
 Release:        %{revision}.tw
 BuildRequires:  ncurses-utils
@@ -43,6 +46,10 @@ BuildRequires:  fontforge python3 zstd
 BuildRequires:  pkgconfig(libudev) pkgconfig(libsystemd) pkgconfig(libseat) pkgconfig(xkbcommon)
 Requires:       vtium-terminfo = %{version}-%{release}
 Requires:       libEGL.so.1()(64bit) libgbm.so.1()(64bit)
+%if ! 0%{?trial_alpha}
+Recommends:     vtium-config
+Recommends:     vtium-tools
+%endif
 Requires:       systemd
 Requires:       /usr/bin/login
 Requires(post): /usr/bin/systemd-sysusers
@@ -50,7 +57,7 @@ Provides:       vtium-console = %{version}-%{release}
 
 %description
 vtium draws on a Linux virtual terminal through DRM/KMS. It includes
-the font and image helpers, configuration tool, and clipboard tool.
+the font and image helpers.
 
 %package terminfo
 Summary:        Terminal description for the vtium Linux console
@@ -117,7 +124,9 @@ done
 %check
 cmp %{buildroot}/usr/bin/vtium %{buildroot}/usr/libexec/vtium/vtium
 if [ %{buildroot}/usr/bin/vtium -ef %{buildroot}/usr/libexec/vtium/vtium ]; then exit 1; fi
-%{buildroot}/usr/bin/vtium --version | grep -Fx 'vtium %{upstream}'
+version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
+test -n "$version"
+%{buildroot}/usr/bin/vtium --version | grep -Fx "vtium $version"
 for name in xterm-vtium vtium; do
     infocmp -A %{buildroot}/usr/share/terminfo -x "$name" | grep -F 'xterm-vtium|vtium|'
 done
@@ -158,7 +167,11 @@ systemd-sysusers /usr/lib/sysusers.d/vtium-image.conf /usr/lib/sysusers.d/vtium-
 if [ "$1" -eq 1 ]; then
     vtium console enable --direct --all || echo 'To claim free VTs later, run vtium console enable --direct --all as root.'
 else
+%if 0%{?trial_alpha}
     vtium-config activate-shipped || echo 'Check the new resources with vtium-config activate-shipped.'
+%else
+    /usr/bin/vtium activate-shipped || echo 'Check the new resources with vtium activate-shipped.'
+%endif
     echo 'Running sessions keep the old build until the next login service start.'
 fi
 
@@ -219,13 +232,25 @@ fi
 /usr/libexec/vtium
 %config(noreplace) /etc/pam.d/vtium
 %config(noreplace) /etc/vtium
-/usr/bin/vtium*
+/usr/bin/vtium
+/usr/bin/vtium-font-helper
+/usr/bin/vtium-image
+/usr/bin/vtium-gallery
+%if 0%{?trial_alpha}
+/usr/bin/vtium-clipboard
+/usr/bin/vtium-config
 /usr/bin/vtcfg
 /usr/bin/vticlip
+%endif
 /usr/lib/sysusers.d/vtium-*.conf
 /usr/lib/systemd/system/vtium*.service
 /usr/share/vtium
-/usr/share/man/man*/vtium*
+/usr/share/man/man1/vtium-gallery.1*
+/usr/share/man/man5/vtium.conf.5*
+/usr/share/man/man8/vtium.8*
+%if 0%{?trial_alpha}
+/usr/share/man/man1/vtium-clipboard.1*
+/usr/share/man/man1/vtium-config.1*
 /usr/share/man/man1/vticlip.1*
 /usr/share/man/man1/vtcfg.1*
 /usr/share/bash-completion/completions/vtcfg
@@ -233,6 +258,7 @@ fi
 /usr/share/bash-completion/completions/vtium-config
 /usr/share/fish/vendor_completions.d/vtium-config.fish
 /usr/share/zsh/site-functions/_vtium-config
+%endif
 %doc /usr/share/doc/vtium
 %license /usr/share/licenses/vtium
 
