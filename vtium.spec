@@ -1,8 +1,5 @@
-# ci/build-console still rehearses the two earlier monolithic releases.
-%if 0%{?trial_alpha}
-%global upstream 0.1.0-alpha.%{trial_alpha}
-%global package_version 0.1.0~alpha.%{trial_alpha}
-%endif
+# The console and its terminfo entry. ci/build-suite reads the version from
+# ci/suite.tsv and defines upstream, package_version and revision.
 %global debug_package %{nil}
 %global _build_id_links none
 %global settings PREFIX=%{_prefix} FEATURES="images logind gpu bidi libseat filters scroll-pan split session-processes" HWACCEL=on DISPLAY_BUFFERS=3 CARGO_BUILD_FLAGS=--frozen
@@ -32,7 +29,10 @@ Source7:        vtium.fc
 BuildRequires:  selinux-policy-devel checkpolicy
 Requires:       selinux-policy-targeted
 Summary:        Terminal emulator for the Linux console
-License:        MIT
+# vtium is MIT. crate-notices.txt adds the licenses of the crates that the
+# programs link. The font files, the icons of Cullet Mono, X.Org's color names
+# and Unicode's tables add OFL-1.1, CC-BY-4.0, MIT-open-group and Unicode-3.0.
+License:        MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND bzip2-1.0.6 AND CC-BY-4.0 AND ISC AND MIT-open-group AND OFL-1.1 AND Unicode-3.0
 URL:            https://github.com/vtium/vtium
 Source0:        vtium-%{upstream}.tar.gz
 Source1:        vtium-%{upstream}-vendor.tar.zst
@@ -42,14 +42,15 @@ Source4:        terminus-ttf-4.49.3.zip
 Source5:        FontPatcher.zip
 ExclusiveArch:  x86_64
 BuildRequires:  make gcc cargo >= 1.88
-BuildRequires:  fontforge python3 zstd
+# Python writes the copyright notices of the crates.
+BuildRequires:  fontforge python3 >= 3.11 zstd
 BuildRequires:  pkgconfig(libudev) pkgconfig(libsystemd) pkgconfig(libseat) pkgconfig(xkbcommon)
 Requires:       vtium-terminfo = %{version}-%{release}
 Requires:       libEGL.so.1()(64bit) libgbm.so.1()(64bit)
-%if ! 0%{?trial_alpha}
+# The configuration editor and the small tools have releases of their own.
+# vtium runs without them, from a vtium.conf that is written by hand.
 Recommends:     vtium-config
 Recommends:     vtium-tools
-%endif
 Requires:       systemd
 Requires:       /usr/bin/login
 Requires(post): /usr/bin/systemd-sysusers
@@ -57,10 +58,13 @@ Provides:       vtium-console = %{version}-%{release}
 
 %description
 vtium draws on a Linux virtual terminal through DRM/KMS. It includes
-the font and image helpers.
+the font and image helpers. The package vtium-config holds the
+configuration editor, and vtium-tools holds small programs for the
+terminal.
 
 %package terminfo
 Summary:        Terminal description for the vtium Linux console
+License:        MIT
 BuildArch:      noarch
 
 %description terminfo
@@ -130,6 +134,10 @@ test -n "$version"
 for name in xterm-vtium vtium; do
     infocmp -A %{buildroot}/usr/share/terminfo -x "$name" | grep -F 'xterm-vtium|vtium|'
 done
+# The programs that crate-notices.txt names. The build writes the file.
+for name in vtium vtium-font-helper vtium-image; do
+    grep "^- $name [0-9]" %{buildroot}/usr/share/licenses/vtium/crate-notices.txt
+done
 
 %post
 # Install into the targeted store before changing any getty links. A
@@ -167,12 +175,17 @@ systemd-sysusers /usr/lib/sysusers.d/vtium-image.conf /usr/lib/sysusers.d/vtium-
 if [ "$1" -eq 1 ]; then
     vtium console enable --direct --all || echo 'To claim free VTs later, run vtium console enable --direct --all as root.'
 else
-%if 0%{?trial_alpha}
-    vtium-config activate-shipped || echo 'Check the new resources with vtium-config activate-shipped.'
-%else
-    /usr/bin/vtium activate-shipped || echo 'Check the new resources with vtium activate-shipped.'
-%endif
     echo 'Running sessions keep the old build until the next login service start.'
+fi
+# A batch.conf in /etc/vtium can come from an earlier version, also after a
+# removal. vtium adds what this version newly ships to it, and says so.
+# Without a batch.conf there is nothing to add. Status 0 also covers a
+# batch.conf that vtium does not use and leaves alone, so only vtium's own
+# words say what happened.
+said=$(/usr/bin/vtium activate-shipped 2>&1) || said="$said
+The command failed. Once the reason is gone, run it again as root."
+if [ -n "$said" ]; then
+    printf 'vtium activate-shipped said:\n%%s\n' "$said"
 fi
 
 %preun
@@ -236,29 +249,12 @@ fi
 /usr/bin/vtium-font-helper
 /usr/bin/vtium-image
 /usr/bin/vtium-gallery
-%if 0%{?trial_alpha}
-/usr/bin/vtium-clipboard
-/usr/bin/vtium-config
-/usr/bin/vtcfg
-/usr/bin/vticlip
-%endif
 /usr/lib/sysusers.d/vtium-*.conf
 /usr/lib/systemd/system/vtium*.service
 /usr/share/vtium
 /usr/share/man/man1/vtium-gallery.1*
 /usr/share/man/man5/vtium.conf.5*
 /usr/share/man/man8/vtium.8*
-%if 0%{?trial_alpha}
-/usr/share/man/man1/vtium-clipboard.1*
-/usr/share/man/man1/vtium-config.1*
-/usr/share/man/man1/vticlip.1*
-/usr/share/man/man1/vtcfg.1*
-/usr/share/bash-completion/completions/vtcfg
-/usr/share/fish/vendor_completions.d/vtcfg.fish
-/usr/share/bash-completion/completions/vtium-config
-/usr/share/fish/vendor_completions.d/vtium-config.fish
-/usr/share/zsh/site-functions/_vtium-config
-%endif
 %doc /usr/share/doc/vtium
 %license /usr/share/licenses/vtium
 
