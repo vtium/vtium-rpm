@@ -159,8 +159,12 @@ done
 
 fresh
 for program in vtium vtium-config vtium-tools; do listing "$program"; done
+sed -i 's/alpha\.19+/alpha.10+/' "$ci/suite.tsv"
 for v in 0.1.0-alpha.9 0.1.0-alpha.10 0.1.0-alpha.11 0.1.0; do release vtium "$v"; done
 api vtium 0.1.0-alpha.9 0.1.0-alpha.10 0.1.0-alpha.11:draft nightly
+before=$(cat "$ci/suite.tsv")
+passes 'a trial stays when the release is older' 'is not newer' "$ci/bump-release" vtium v0.1.0-alpha.9
+is 'nothing changes then' "$before" "$(cat "$ci/suite.tsv")"
 passes 'the newest release, with no draft' 'to 0.1.0-alpha.10' "$ci/bump-release" vtium
 passes 'a tag of another form is passed over' 'passing over vnightly' "$ci/bump-release" vtium
 passes 'an older release is not taken' 'is not newer' "$ci/bump-release" vtium v0.1.0-alpha.9

@@ -75,7 +75,7 @@ download_release() {
     local tag=v$2 base=https://github.com/vtium/$1 file
     git clone --quiet --bare --depth 1 --branch "$tag" "$base.git" "$3/tag.git" || return 1
     for file in SHA256SUMS "$1-$2.tar.gz" "$1-$2-vendor.tar.zst" "$1-$2-dependencies.tsv"; do
-        curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 --proto '=https' "$base/releases/download/$tag/$file" -o "$3/$file" || return 1
+        curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 50000 --speed-time 20 --proto '=https' "$base/releases/download/$tag/$file" -o "$3/$file" || return 1
     done
 }
 

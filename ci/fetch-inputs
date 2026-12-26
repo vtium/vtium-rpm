@@ -35,7 +35,7 @@ done
 mkdir -p "$inputs/fonts"
 cd "$inputs/fonts"
 while IFS=$'\t' read -r name digest url; do
-    [[ -f $name ]] || curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 --proto '=https' "$url" -o "$name"
+    [[ -f $name ]] || curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 50000 --speed-time 20 --proto '=https' "$url" -o "$name"
     echo "$digest  $name" | sha256sum --strict -c -
 done <"$ci/fonts.tsv"
 mkdir -p "$inputs/published"
@@ -46,7 +46,7 @@ while read -r digest name; do
         *.tw.*) tag=tumbleweed-x86_64-v0.1.0-alpha.18-1 ;;
         *) exit 1 ;;
     esac
-    [[ -f $name ]] || curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 --proto '=https' \
+    [[ -f $name ]] || curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 50000 --speed-time 20 --proto '=https' \
         "https://github.com/vtium/vtium-rpm/releases/download/$tag/$name" -o "$name"
     echo "$digest  $name" | sha256sum --strict -c -
 done <"$ci/published.sha256"

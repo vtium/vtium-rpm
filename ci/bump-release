@@ -8,8 +8,8 @@
 # release, runs ci/verify on it, and only then writes the row: the version,
 # revision 1, the commit of the tag, its time and the SHA-256 of the release's
 # SHA256SUMS. A release that fails a check changes nothing. Neither does one
-# that is not newer than the row's, but a trial always makes way for a
-# release.
+# that is not newer than the row's. A trial makes way for the release that it
+# stands in for.
 #
 # When only the packaging changes, raise the revision in ci/suite.tsv by hand.
 #
@@ -56,7 +56,9 @@ fi
 
 read_suite "$program"
 present=$upstream
-if [[ $trial == no && $(newest "v$present" "$tag") == "v$present" ]]; then
+# A trial of 0.1.0-alpha.19 makes way for that release and for later ones.
+base=v${present%+*}
+if [[ $(newest "$base" "$tag") == "$base" && ! ($trial == yes && $tag == "$base") ]]; then
     echo "$program stays at $present, and $tag is not newer"
     exit 0
 fi
