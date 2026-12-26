@@ -30,10 +30,10 @@ BuildRequires:  make gcc cargo >= 1.88 python3 >= 3.11 zstd
 # Older packages of vtium hold vtium-clipboard and vticlip.
 Conflicts:      vtium < %{first_vtium}
 %if %{with vt_package}
-# Another package that holds /usr/bin/vt satisfies this too. So the command
-# comes along with vtium-tools, unless the machine has a vt already or gets
-# one in the same step, and it never stops the installation of vtium.
-Recommends:     (%{name}-vt or /usr/bin/vt)
+# The command comes along with vtium-tools. Where another package holds
+# /usr/bin/vt, or brings it in the same step, vtium-tools-vt conflicts with
+# that package. dnf and zypper then leave it out and install the rest.
+Recommends:     %{name}-vt
 %else
 Provides:       %{name}-vt = %{version}-%{release}
 Obsoletes:      %{name}-vt < %{version}-%{release}
@@ -53,6 +53,10 @@ clipboard. The older names vtium-clipboard and vticlip still work.
 Summary:        The short command vt for vtium-tools
 BuildArch:      noarch
 Requires:       %{name} = %{version}-%{release}
+# The solvers read this before they choose. Two packages with the same file
+# would only fail later, when RPM tests the whole installation. RPM ignores a
+# conflict of a package with itself.
+Conflicts:      /usr/bin/vt
 
 %description vt
 This package adds the short name of vtium-tools, so that "vt edit FILE" does

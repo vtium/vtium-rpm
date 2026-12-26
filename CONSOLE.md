@@ -49,6 +49,7 @@ A separate container signs the RPMs and indexes with a disposable key. Then each
 | `altered`, `unsigned`, `signatures` | The client rejects changed metadata, unsigned packages and damaged ones |
 | `alone` | `vtium` without the recommended packages, a `vtium.conf` written by hand, the removal scripts, and what a removal leaves |
 | `everything` | The default installation. Every program runs, vtium-config reads a font through the font helper, and the License tags cover the crates. |
+| `vt_offered` | Another repository offers a package that holds `/usr/bin/vt`, and it stays out |
 | `vt_taken` | Another package holds `/usr/bin/vt` before, or arrives in the same step |
 | `upgrade` | Revision 0 to the present one, with an edited `vtium.conf` and `batch.conf` |
 | `upgrade_alone` | The same for the console alone, with a `batch.conf` that vtium refuses to use |

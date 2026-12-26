@@ -238,12 +238,15 @@ END
             ;;
         vtium-tools)
             cat <<END
-recommends: (vtium-tools-vt or /usr/bin/vt)
+recommends: vtium-tools-vt
 conflicts: vtium < $first
 provides: vtium-tools(x86-64) = $(full vtium-tools new)
 END
             ;;
-        vtium-tools-vt) echo "requires: vtium-tools = $(full vtium-tools new)" ;;
+        vtium-tools-vt)
+            echo "requires: vtium-tools = $(full vtium-tools new)"
+            echo 'conflicts: /usr/bin/vt'
+            ;;
         esac >/tmp/expected
         echo "provides: $p = $(full "$p" new)" >>/tmp/expected
         sort -u /tmp/expected | diff - /tmp/fields || fail "$p has other relations than expected"
@@ -316,6 +319,21 @@ scenario_everything() {
     lacks "${packages[@]}"
     left
     checked 'the removal leaves nothing'
+}
+
+# An enabled repository offers a stranger's package that holds /usr/bin/vt.
+# Nobody asked for that one, so it stays out.
+scenario_vt_offered() {
+    sed 's/vtium/other/; s/^name=.*/name=Another repository/; s,^baseurl=.*,baseurl=file:///tmp/vtium/other,' "$config" >"${config%/*}/other.repo"
+    if [[ $distro == fedora ]]; then
+        run "${manager[@]}" --repo=other install vtium
+    else
+        run "${manager[@]}" install --repo vtium --repo other vtium
+    fi
+    has new "${packages[@]}"
+    lacks other-vt
+    vt help copy | grep -F 'vt copy' >/dev/null
+    checked "vtium brings its own vt, whatever another repository offers"
 }
 
 # Another package holds /usr/bin/vt. Neither distribution has one, so

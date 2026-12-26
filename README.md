@@ -27,7 +27,7 @@ zypper install --no-recommends vtium
 
 - **On openSUSE, an upgrade asks for the recommended packages again.** To keep them away, run `zypper addlock vtium-config vtium-tools`.
 - Some small openSUSE images carry the package `zypp-no-recommends`, which turns recommended packages off. Add `--recommends` there to get all five.
-- When another package on the machine holds `/usr/bin/vt`, `vtium-tools-vt` stays out and everything else is installed. Neither Fedora 44 nor Tumbleweed has such a package. To put the command into `vtium-tools` again, change the line `%bcond_without vt_package` in vtium-tools.spec.
+- When another package on the machine holds `/usr/bin/vt`, or arrives in the same step, `vtium-tools-vt` stays out and everything else is installed. `vtium-tools-vt` conflicts with such a package, so remove `vtium-tools-vt` before you install another `vt`. Neither Fedora 44 nor Tumbleweed has one today. To put the command into `vtium-tools` again, change the line `%bcond_without vt_package` in vtium-tools.spec.
 
 ### From Alpha 18 to Alpha 19
 
