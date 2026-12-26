@@ -1,17 +1,37 @@
 name: RPM console trial
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    branches: ['review/rpm-*']
+    branches: [main, 'review/rpm-*']
 
 permissions:
   contents: read
-  attestations: read
 
 jobs:
-  console:
+  test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install what the tests use
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y git gnupg jq openssh-client rpm shellcheck
+      - run: ci/test
+
+  console:
+    # The trial needs published releases. It stops with a message while a row
+    # of ci/suite.tsv names a local trial.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/review/rpm-')
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
@@ -22,25 +42,13 @@ jobs:
       SUSE_BUILDER: vtium-console-tumbleweed:local
       SUSE_CLIENT: vtium-client-tumbleweed:local
       DISTRO: ${{ matrix.distribution }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: Fetch the signed release and pinned inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git clone --depth 1 --branch v0.1.0-alpha.18 https://github.com/vtium/vtium.git "$RUNNER_TEMP/vtium"
-          mkdir "$RUNNER_TEMP/inputs"
-          git -C "$RUNNER_TEMP/vtium" fetch --depth 1 origin tag v0.1.0-alpha.17
-          gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -O "$RUNNER_TEMP/inputs/SHA256SUMS.17"
-          gh release download v0.1.0-alpha.18 --repo vtium/vtium -p SHA256SUMS -D "$RUNNER_TEMP/inputs"
-          while IFS=$'\t' read -r name digest url; do
-            file="$RUNNER_TEMP/inputs/$name"
-            curl --retry 3 --proto '=https' -fLsS "$url" -o "$file"
-            printf '%s  %s\n' "$digest" "$file" | sha256sum --strict -c -
-          done <ci/inputs.tsv
+      - name: Fetch the signed releases and the pinned inputs
+        run: ci/fetch-inputs "$RUNNER_TEMP/inputs"
       - name: Prepare the signer and runtime images
         run: |
           docker build -t vtium-rpm-fedora:local - <ci/Fedora
@@ -53,20 +61,19 @@ jobs:
             docker build -t "$SUSE_BUILDER" - <ci/Tumbleweed.console
             docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
           fi
-      - name: Verify inputs and run the offline build and client trial
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify the inputs, build offline and try the packages on clean clients
         run: |
-          ci/rehearse-console "$DISTRO" "$RUNNER_TEMP/vtium" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"
+          ci/rehearse "$DISTRO" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"
           cat "$RUNNER_TEMP/rpm/images"
-
-      - name: Select the unsigned Alpha 18 pair after the client checks
+      - name: Select each program's unsigned packages after the client checks
         run: |
-          ci/test-artifact
-          ci/artifact "$DISTRO" "$RUNNER_TEMP/rpm/trial/unsigned" "$RUNNER_TEMP/review"
+          mkdir "$RUNNER_TEMP/review"
+          for program in vtium vtium-config vtium-tools; do
+            ci/artifact "$program" "$DISTRO" "$RUNNER_TEMP/rpm/trial/unsigned" "$RUNNER_TEMP/review/$program"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: unsigned-review-${{ matrix.distribution }}-alpha18-${{ github.run_attempt }}
+          name: unsigned-review-${{ matrix.distribution }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review/
           if-no-files-found: error
           compression-level: 0
