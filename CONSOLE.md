@@ -27,7 +27,7 @@ docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
 
 ## Build and install
 
-Use Bash from the repository root. Keep about 20 GiB free. Only the first command needs network access. It downloads the releases that ci/suite.tsv names and checks them. While a row names a trial, [make its files](README.md#before-a-release-exists) in the same `inputs` folder first.
+Use Bash from the repository root. Keep about 20 GiB free. Only the first command needs network access. It downloads the releases that ci/suite.tsv names and checks them. When something fails, it goes on with the rest and names the failures at the end. Run the command again to fetch what is missing. While a row names a trial, [make its files](README.md#before-a-release-exists) in the same `inputs` folder first.
 
 ```sh
 work=$(mktemp -d)

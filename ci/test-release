@@ -23,7 +23,8 @@ git config --global "url.file://$tmp/git/.insteadOf" https://github.com/vtium/
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/other-key"
 
-# curl serves $FIXTURE/HOST/PATH, and fails for any other address.
+# curl serves $FIXTURE/HOST/PATH, and fails for any other address. The transfer
+# of the address that ends with what $FIXTURE/breaks-off holds breaks off.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/curl" <<'CURL'
 #!/bin/bash
@@ -36,6 +37,10 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 [[ -f $FIXTURE/$url ]] || exit 22
+if [[ $url == *"$(cat "$FIXTURE/breaks-off" 2>/dev/null || echo /)" ]]; then
+    head -c 3 "$FIXTURE/$url" >"$out"
+    exit 18
+fi
 cat "$FIXTURE/$url" >"$out"
 CURL
 # gh knows the one form of the question that names everything about the file.
@@ -229,10 +234,45 @@ fails 'a trial that names another commit' 'names another commit' "$ci/verify" vt
 field 2 "$v+$(row vtium | cut -f4 | cut -c1-12)"
 fails 'a trial has no release to check' 'is a trial' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
 fails 'fetch-inputs asks for the files of a trial' 'Make its files with ci/make-trial' "$ci/fetch-inputs" "$tmp/checkout/empty"
+is 'and fetches the other programs' 'vtium-config vtium-tools' "$(cd "$tmp/checkout/empty"; echo vtium*)"
+passes 'fetch-inputs passes over a trial when asked to' 'is a trial, with no release to check' "$ci/fetch-inputs" --released "$tmp/checkout/released"
+echo vtium-tools-$v.tar.gz >"$FIXTURE/unattested"
+fails 'a damaged release behind a trial' 'failed: vtium vtium-tools' "$ci/fetch-inputs" "$tmp/checkout/damaged"
+is 'the damaged release gets no folder' vtium-config "$(cd "$tmp/checkout/damaged"; echo vtium*)"
+fails 'a damaged release fails the run without trials too' 'failed: vtium-tools' "$ci/fetch-inputs" --released "$tmp/checkout/damaged"
+rm "$FIXTURE/unattested"
 grep -v $'^vtium\t' "$tmp/good.tsv" >"$ci/suite.tsv"
 fails 'no row' 'has 0 rows' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
 cat "$tmp/good.tsv" "$tmp/good.tsv" >"$ci/suite.tsv"
 fails 'two rows' 'has 2 rows' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+
+# The fonts and the packages of Alpha 18.
+cp "$tmp/good.tsv" "$ci/suite.tsv"
+mkdir -p "$FIXTURE/example.org" "$FIXTURE/github.com/vtium/vtium-rpm/releases/download/fedora-44-x86_64-v0.1.0-alpha.18-1"
+font=$FIXTURE/example.org/font.zip
+echo 'a font' >"$font"
+package=$FIXTURE/github.com/vtium/vtium-rpm/releases/download/fedora-44-x86_64-v0.1.0-alpha.18-1/x.fc44.rpm
+echo 'a package' >"$package"
+printf 'font.zip\t%s\thttps://example.org/font.zip\n' "$(sha256sum <"$font" | cut -c1-64)" >"$ci/fonts.tsv"
+echo "$(sha256sum <"$package" | cut -c1-64)  x.fc44.rpm" >"$ci/published.sha256"
+inputs=$tmp/checkout/more
+for name in font.zip x.fc44.rpm "vtium-config-$v-vendor.tar.zst"; do
+    rm -rf -- "$inputs"
+    echo "$name" >"$FIXTURE/breaks-off"
+    failing=$name
+    [[ $name != vtium-config-* ]] || failing=vtium-config
+    fails "the download of $name breaks off" "failed: $failing" "$ci/fetch-inputs" "$inputs"
+    rm "$FIXTURE/breaks-off"
+    is 'nothing incomplete is left' '' "$(find "$inputs" -name "$failing" -o -name '.fetch*')"
+    passes 'the next run completes it' 'everything is there' "$ci/fetch-inputs" "$inputs"
+done
+echo x >>"$font"
+echo x >>"$package"
+passes 'what is there is not fetched again' 'everything is there' "$ci/fetch-inputs" "$inputs"
+fails 'another font and another package' 'failed: font.zip x.fc44.rpm' "$ci/fetch-inputs" "$tmp/checkout/other"
+is 'neither is kept' '' "$(find "$tmp/checkout/other"/{fonts,published} -type f)"
+echo x >>"$inputs/fonts/font.zip"
+fails 'a font that changed here' 'Delete it, and run this again' "$ci/fetch-inputs" "$inputs"
 
 # The key that this repository trusts is one key, for git alone.
 is 'one key in ci/allowed_signers' 1 "$(grep -c 'namespaces="git" ssh-ed25519 ' "$here/allowed_signers")"
