@@ -69,7 +69,7 @@ The command needs cargo, and the network for crates that cargo does not have yet
 
 ## Tests
 
-`ci/test` runs every test that needs no container, no network and no key. Every pull request runs it. The [console trial](CONSOLE.md) builds the packages offline, installs them with `dnf` and `zypper` on clean clients, and boots them in virtual machines.
+`ci/test` runs every test that needs no container, no network and no key. Every pull request runs it. Each pull request also builds the images of both distributions, checks the specs and the SELinux policy in them with [ci/check-recipe](ci/check-recipe), and checks every pinned input that is published. The [console trial](CONSOLE.md) builds the packages offline, installs them with `dnf` and `zypper` on clean clients, and boots them in virtual machines.
 
 ## Try a signed repository on a disposable client
 

@@ -23,9 +23,11 @@ jobs:
       - run: ci/test
 
   console:
-    # The trial needs published releases. It stops with a message while a row
-    # of ci/suite.tsv names a local trial.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/review/rpm-')
+    # Every run builds the images, reads the specs and compiles the policy with
+    # the tools of the distribution, and checks each input that is published.
+    # Only a run by hand or on a review branch builds the packages. It needs a
+    # release of all three programs, and stops while a row of ci/suite.tsv
+    # names a local trial.
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -43,12 +45,11 @@ jobs:
       SUSE_CLIENT: vtium-client-tumbleweed:local
       DISTRO: ${{ matrix.distribution }}
       GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/review/rpm-') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: Fetch the signed releases and the pinned inputs
-        run: ci/fetch-inputs "$RUNNER_TEMP/inputs"
       - name: Prepare the signer and runtime images
         run: |
           docker build -t vtium-rpm-fedora:local - <ci/Fedora
@@ -61,17 +62,32 @@ jobs:
             docker build -t "$SUSE_BUILDER" - <ci/Tumbleweed.console
             docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
           fi
+      - name: Read the specs and compile the policy as the distribution does
+        run: |
+          builder=$FEDORA_BUILDER
+          if [[ $DISTRO == tumbleweed ]]; then builder=$SUSE_BUILDER; fi
+          docker run --rm --network none -v "$PWD:/recipe:ro" "$builder" /recipe/ci/check-recipe "$DISTRO"
+      - name: Fetch the signed releases and the pinned inputs
+        run: |
+          if [[ $BUILD == true ]]; then
+            ci/fetch-inputs "$RUNNER_TEMP/inputs"
+          else
+            ci/fetch-inputs --released "$RUNNER_TEMP/inputs"
+          fi
       - name: Verify the inputs, build offline and try the packages on clean clients
+        if: env.BUILD == 'true'
         run: |
           ci/rehearse "$DISTRO" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"
           cat "$RUNNER_TEMP/rpm/images"
       - name: Select each program's unsigned packages after the client checks
+        if: env.BUILD == 'true'
         run: |
           mkdir "$RUNNER_TEMP/review"
           for program in vtium vtium-config vtium-tools; do
             ci/artifact "$program" "$DISTRO" "$RUNNER_TEMP/rpm/trial/unsigned" "$RUNNER_TEMP/review/$program"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.BUILD == 'true'
         with:
           name: unsigned-review-${{ matrix.distribution }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review/

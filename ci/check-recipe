@@ -1,0 +1,25 @@
+#!/bin/bash
+# Check the specs and the SELinux policy with a distribution's own macros and
+# headers. This needs no release of vtium, vtium-config or vtium-tools.
+#
+#   ci/check-recipe fedora|tumbleweed
+#
+# Run it in the distribution's builder, with this repository at /recipe.
+set -euo pipefail
+[[ -f /.dockerenv && $# == 1 ]] || { echo 'usage, in a builder: ci/check-recipe fedora|tumbleweed' >&2; exit 2; }
+# shellcheck source=ci/suite.sh
+source /recipe/ci/suite.sh
+/recipe/ci/test-specs "$1"
+for program in "${programs[@]}"; do
+    ask_spec "$program" here -q --buildrequires >/tmp/needed
+    while read -r needed; do
+        rpm -q --whatprovides "$needed" || { echo "the builder lacks $needed, which $program.spec asks for" >&2; exit 1; }
+    done < <(sed 's/ .*//' /tmp/needed)
+done
+mkdir /tmp/policy
+cp /recipe/selinux/vtium.te /tmp/policy/
+# vtium.spec writes the folder of the programs in the same way.
+sed 's|^@PREFIX@/|/usr/|' /recipe/selinux/vtium.fc >/tmp/policy/vtium.fc
+make -C /tmp/policy -f /usr/share/selinux/devel/Makefile vtium.pp
+test -s /tmp/policy/vtium.pp
+echo "check-recipe: the specs and the policy work on $1"
