@@ -8,6 +8,8 @@ set -euo pipefail
 if command -v rustc || command -v cargo || command -v cc; then exit 1; fi
 # shellcheck source=ci/suite.sh
 source /recipe/ci/suite.sh
+# shellcheck source=ci/relations.sh
+source /recipe/ci/relations.sh
 distro=$1
 scenario=$2
 case "$distro" in
@@ -196,67 +198,26 @@ activated() {
     checked 'batch.conf has the resources that the package newly ships'
 }
 
-# Each relation between the packages. A solver often reaches the same result
-# without one of them, so the scenarios below cannot see each one alone. The
+# Each relation between the packages, those that rpmbuild adds included. The
 # versions of the shared libraries follow the distribution, and are left out,
 # and so are the accounts, which rpmbuild reads from the sysusers files.
 scenario_fields() {
-    local p file first=0.1.0~alpha.19
+    local p file field
     for p in "${packages[@]}"; do
         file=$(echo /repo/"$p-$(full "$p" new)".*.rpm)
-        for field in requires recommends suggests supplements enhances conflicts obsoletes provides; do
+        for field in "${relation_fields[@]}"; do
             rpm -qp "--$field" "$file" | sed "s/^/$field: /"
         done | grep -vE '^requires: (rpmlib|config|rtld)\(|^requires: lib(c|m|gcc_s|udev|xkbcommon|seat|systemd)\.so|^provides: (user|group)\(' |
             sed 's/ *$//' | sort -u >/tmp/fields
-        case $p in
-        vtium)
-            cat <<END
-requires: /bin/sh
-requires: /usr/bin/login
-requires: /usr/bin/systemd-sysusers
-requires: libEGL.so.1()(64bit)
-requires: libgbm.so.1()(64bit)
-requires: findutils
-requires: grep
-requires: policycoreutils
-requires: sed
-requires: selinux-policy-targeted
-requires: systemd
-requires: vtium-terminfo = $(full vtium new)
-recommends: vtium-config
-recommends: vtium-tools
-provides: config(vtium) = $(full vtium new)
-provides: vtium(x86-64) = $(full vtium new)
-provides: vtium-console = $(full vtium new)
-END
-            if [[ $distro == fedora ]]; then
-                printf 'requires: %s\n' systemd-pam libselinux-utils procps-ng /usr/bin/bash
-            else
-                printf 'requires: %s\n' selinux-tools procps /usr/bin/env
+        {
+            written_relations "$p" "$distro" "$(full "$p" new)"
+            if [[ $p == vtium ]]; then
+                echo "provides: config(vtium) = $(full vtium new)"
+                if [[ $distro == fedora ]]; then echo 'requires: /usr/bin/bash'; else echo 'requires: /usr/bin/env'; fi
             fi
-            ;;
-        vtium-terminfo) echo 'requires: /bin/sh' ;;
-        vtium-config)
-            cat <<END
-requires: vtium >= $first
-conflicts: vtium < $first
-provides: vtium-config(x86-64) = $(full vtium-config new)
-END
-            ;;
-        vtium-tools)
-            cat <<END
-recommends: vtium-tools-vt
-conflicts: vtium < $first
-provides: vtium-tools(x86-64) = $(full vtium-tools new)
-END
-            ;;
-        vtium-tools-vt)
-            echo "requires: vtium-tools = $(full vtium-tools new)"
-            echo 'conflicts: /usr/bin/vt'
-            ;;
-        esac >/tmp/expected
-        echo "provides: $p = $(full "$p" new)" >>/tmp/expected
-        sort -u /tmp/expected | diff - /tmp/fields || fail "$p has other relations than expected"
+            if [[ $file == *.x86_64.rpm ]]; then echo "provides: $p(x86-64) = $(full "$p" new)"; fi
+        } | sort -u >/tmp/expected
+        diff /tmp/expected /tmp/fields || fail "$p has other relations than expected"
         checked "the relations of $p"
     done
 }
@@ -290,7 +251,7 @@ scenario_alone() {
     lacks vtium-config vtium-tools vtium-tools-vt
     console_runs
     licenses vtium vtium vtium-font-helper vtium-image
-    /recipe/ci/test-policy-removal
+    /recipe/ci/test-policy-removal installed
     printf '# written by hand\nfont-name=terminus\nno-hwaccel\n' >/etc/vtium/vtium.conf
     vtium check-config
     checked 'vtium accepts a vtium.conf written by hand'

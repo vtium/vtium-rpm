@@ -127,6 +127,30 @@ mv "$tmp/x.json" "$dir/delivery.json"
 sums; approve
 check 'the receipt of another release' 'delivery.json is of another release'
 release vtium-tools fedora
+jq '.fingerprint = "x"' "$dir/delivery.json" >"$tmp/x.json"
+mv "$tmp/x.json" "$dir/delivery.json"
+sums; approve
+check 'a receipt that names another key' 'delivery.json is of another release'
+release vtium-tools fedora
+mv "$dir/${assets[1]}" "$tmp/elsewhere.rpm"
+ln -s "$tmp/elsewhere.rpm" "$dir/${assets[1]}"
+check 'a link in place of a package' "${assets[1]} is missing"
+# Some versions of rpmkeys accept a package without a signature. This one
+# stands in for them.
+release vtium-tools fedora
+package "${native[1]}" ''
+sums; approve
+mkdir "$tmp/bin"
+printf '#!/bin/bash\n[[ " $* " == *" --checksig "* ]] || exec %q "$@"\n' "$(command -v rpmkeys)" >"$tmp/bin/rpmkeys"
+chmod 755 "$tmp/bin/rpmkeys"
+PATH=$tmp/bin:$PATH check 'an rpmkeys that accepts a package without a signature' "the release key did not sign ${assets[1]}"
+release vtium-tools fedora
+gpg --batch --armor --export "$other" >ci/release.asc
+check 'another key in ci/release.asc' 'ci/release.asc is another key'
+gpg --batch --armor --export "$key" "$other" >ci/release.asc
+check 'a second key in ci/release.asc' 'ci/release.asc is another key'
+git checkout -q ci/release.asc
+release vtium-tools fedora
 git -c user.signingkey="$tmp/other-key" tag -f -s -m "$(cd "$dir"; sha256sum SHA256SUMS)" "$tag" >/dev/null
 check 'a tag by another key' "the maintainer's key did not sign"
 release vtium fedora

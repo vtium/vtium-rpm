@@ -94,7 +94,7 @@ ci/test-native fedora45-getty "$upstream" "$images/Fedora-Cloud-Base-Generic-45-
 
 ### Fedora removal and the RPM transaction lock
 
-The removal script runs while `vtium` still provides `vtium-console`. It checks which packages provide the console before changing any getty links. A failed query or a list missing `vtium` stops removal. If both `vtium` and a replacement appear, the script leaves the links in place. The [offline test](ci/test-policy-removal) simulates each outcome with the installed scriptlet.
+The removal script runs while `vtium` still provides `vtium-console`. It checks which packages provide the console before changing any getty links. A failed query or a list missing `vtium` stops removal. If both `vtium` and a replacement appear, the script leaves the links in place. The [offline test](ci/test-policy-removal) simulates each outcome with the scriptlet of the spec, and on the client with the installed one.
 
 The Fedora 44 guest with RPM 6.0.1 and the Fedora 44 container with RPM 6.0.2 both printed `can't create transaction lock` during that lookup. The Fedora 45 guest with RPM 6.1.0 completed the same lookup without the diagnostic. We reproduced the [upstream regression](https://github.com/rpm-software-management/rpm/issues/4110) with an unrelated installed package while another process held the transaction lock. The key store used the same lock. [RPM 6.1](https://rpm.org/releases/6.1.0) separated the locks.
 

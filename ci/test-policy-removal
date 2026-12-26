@@ -1,88 +1,151 @@
 #!/bin/bash
-# Run the installed package's actual scriptlets with stub commands. Only the
-# disposable DNF test client has this script and the simulated systemd tree.
-set -eu
-test -f /.dockerenv
-test ! -e /run/systemd/system
+# Run the removal scriptlets of vtium and vtium-terminfo with stand-ins for the
+# commands that they call.
+#
+#   ci/test-policy-removal spec|installed
+#
+# "spec" takes the scriptlets from vtium.spec, and "installed" takes them from
+# the packages on a disposable client. The paths in them are changed to a
+# folder of this test, and PATH holds the stand-ins and a few plain tools, so
+# nothing here reaches the machine.
+set -euo pipefail
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
 work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-# Ubuntu's shellcheck takes this rpm for the function below.
-# shellcheck disable=SC2218
-{
-    command rpm -q --qf '%{PREUN}' vtium >pre
-    command rpm -q --qf '%{POSTUN}' vtium >post
+mkdir scripts bin
+# scriptlet NAME PACKAGE TAG PATH...
+scriptlet() {
+    local name=$1 package=$2 tag=$3 path
+    shift 3
+    case $source in
+        spec) ask_spec vtium fedora -q --qf "%{NAME}\n%{$tag}\n%{NAME} ends\n" |
+            sed -n "/^$package\$/,/^$package ends\$/p" | sed '1d;$d' ;;
+        installed) rpm -q --qf "%{$tag}\n" "$package" ;;
+    esac >"scripts/$name"
+    for path; do
+        grep -qF "$path" "scripts/$name" || { echo "the $name scriptlet of $package does not name $path" >&2; exit 1; }
+        sed -i "s|$path|$work/root$path|g" "scripts/$name"
+    done
 }
-mkdir -p /run/systemd/system
-trap 'rmdir /run/systemd/system' EXIT
+source=${1-}
+[[ $# == 1 && ($source == spec || $source == installed) ]] || { echo 'usage: ci/test-policy-removal spec|installed' >&2; exit 2; }
+scriptlet preun vtium PREUN /run/systemd/system /etc/systemd/system
+scriptlet postun vtium POSTUN /run/vtium /var/cache/vtium
+scriptlet terminfo vtium-terminfo PREUN /usr/libexec/vtium/vtium
 
-# Start a service at each point where an administrator could switch VTs.
-# Use a file because the scriptlets read the process list in a subshell.
-ps() {
-    if test -e active; then echo system_u:system_r:vtium_t:s0; fi
-    if test "$scenario" = helper; then echo system_u:system_r:vtium_image_t:s0; fi
-    return 0
-}
-selinuxenabled() { return 0; }
-rpm() {
-    case "$scenario" in
-        query-fails) echo vtium; return 1 ;;
-        empty) return 0 ;;
-        missing) echo vtium-minspec ;;
-        replacement) printf '%s\n' vtium-minspec vtium ;;
-        *) echo vtium ;;
-    esac
-}
-vtium() {
-    echo "$*" >>actions
-    case "$scenario" in
-        disable-fails) return 1 ;;
-        switching) touch active ;;
-    esac
-}
-semodule() { echo unload >>actions; }
-restorecon() { :; }
-export -f ps selinuxenabled rpm vtium semodule restorecon
-export scenario
-# At preun the old package still provides the console. Never infer that
-# there is a replacement from a failed or incomplete query.
-for scenario in query-fails empty missing; do
+for tool in cat find grep sed sort; do ln -s "$(command -v "$tool")" bin/; done
+stand_in() { printf '#!/bin/sh\n%s\n' "$2" >"bin/$1"; chmod 755 "bin/$1"; }
+stand_in ps 'if test -e console; then echo system_u:system_r:vtium_t:s0; fi
+if test -e helper; then echo system_u:system_r:vtium_image_t:s0; fi
+echo system_u:system_r:init_t:s0'
+stand_in selinuxenabled 'test ! -e no-selinux'
+# The answer of the package database, and its status.
+stand_in rpm 'cat providers; test ! -e query-fails'
+stand_in vtium 'echo "vtium $*" >>actions
+if test -e switching; then : >console; fi
+test ! -e disable-fails'
+stand_in semodule 'echo "semodule $*" >>actions'
+stand_in restorecon 'echo "restorecon $*" >>actions'
+
+# A machine that runs systemd, with vtium as the only console and no session.
+fresh() {
+    rm -rf -- root console helper no-selinux query-fails switching disable-fails
+    mkdir -p root/{run,etc}/systemd/system/getty.target.wants root/usr/libexec/vtium root/run/vtium
+    echo vtium >root/usr/libexec/vtium/vtium
+    echo vtium >providers
     : >actions
-    if bash pre 0; then
-        echo "Erase continued during $scenario" >&2
-        exit 1
+}
+link() { ln -s "/usr/lib/systemd/system/$1" "root/etc/systemd/system/$2"; }
+count=0 failed=0
+# try NAME goes-on|refuses ACTIONS WORDS SCRIPTLET [REMAINING]: the scriptlet
+# goes on or refuses, runs ACTIONS and nothing else, and says WORDS.
+try() {
+    local name=$1 status=0 bad='' said=goes-on
+    count=$((count + 1))
+    env -i PATH="$work/bin" /bin/sh "scripts/$5" "${6-0}" >log 2>&1 || status=$?
+    [[ $status == 0 ]] || said=refuses
+    sed -i "s|$work/root||g" actions log
+    if [[ $said != "$2" ]]; then bad="it $said, with status $status"
+    elif [[ $(cat actions) != "$3" ]]; then bad="it did: $(cat actions)"
+    elif ! grep -qF -- "$4" log && [[ -n $4 || -s log ]]; then bad="it did not say '$4'"
     fi
-    test ! -s actions
-done
-scenario=replacement
-bash pre 0
-test ! -s actions
-echo "Kept the replacement provider's console links"
+    if [[ -z $bad ]]; then echo "ok   $name"; return; fi
+    echo "FAIL $name: $bad"
+    sed 's/^/     /' log
+    failed=$((failed + 1))
+}
+back='vtium console disable --all'
+unload='semodule -s targeted -X 200 -r vtium
+restorecon -R /run/vtium'
+stop='Stop the VTium consoles'
 
+fresh
+try 'vtium gives the VTs back' goes-on "$back" '' preun
+: >actions
+try 'then the policy goes, and what is left gets its label back' goes-on "$unload" '' postun
+fresh
+: >console
+try 'an upgrade while a console runs' goes-on '' '' preun 1
+try 'an upgrade keeps the policy' goes-on '' '' postun 1
+try 'a console runs' refuses '' "$stop" preun
+try 'a console runs after the files are gone' refuses '' 'Keeping its SELinux policy' postun
+: >no-selinux
+try 'a console runs without SELinux' goes-on "$back" '' preun
+: >actions
+try 'the policy goes from the store of a system without SELinux' goes-on 'semodule -n -s targeted -X 200 -r vtium' '' postun
 # An image helper that outlives its console still needs the policy.
-scenario=helper
-for stage in pre post; do
-    : >actions
-    if bash "$stage" 0; then
-        echo "Removal continued with an image helper running at $stage" >&2
-        exit 1
-    fi
-    if grep -Fxq unload actions; then exit 1; fi
-done
-echo "Refused removal while an image helper runs"
+fresh
+: >helper
+try 'an image helper runs' refuses '' "$stop" preun
+try 'an image helper runs after the files are gone' refuses '' 'Keeping its SELinux policy' postun
+fresh
+: >disable-fails
+try 'vtium cannot give the VTs back' refuses "$back" '' preun
+fresh
+: >switching
+try 'a console starts while vtium gives the VTs back' refuses "$back" "$stop" preun
 
-for scenario in disable-fails switching late; do
-    : >actions
-    if [[ $scenario == late ]]; then
-        touch active
-        stage=post
-    else
-        stage=pre
-    fi
-    if bash "$stage" 0; then
-        echo "Removal continued during $scenario" >&2
-        exit 1
-    fi
-    if grep -Fxq unload actions; then exit 1; fi
-    if [[ $stage == pre ]]; then grep -Fxq "console disable --all" actions; fi
-    echo "Refused removal during $scenario"
+# At preun the old package still provides the console. A failed or incomplete
+# answer never means that there is a replacement.
+fresh
+: >query-fails
+try 'the question for the provider fails' refuses '' '' preun
+fresh
+: >providers
+try 'no provider' refuses '' 'Cannot confirm' preun
+echo vtium-minspec >providers
+try 'only another provider' refuses '' 'Cannot confirm' preun
+printf '%s\n' vtium-minspec vtium >providers
+try 'a replacement keeps the links' goes-on '' '' preun
+
+# Without systemd, as in a rescue chroot or an image build.
+fresh
+rm -r root/run/systemd
+link getty@.service getty.target.wants/getty@tty1.service
+link kmsconvt@.service autovt@.service
+try 'no systemd, and links of others' goes-on '' '' preun
+link vtium-seat@.service getty.target.wants/vtium-seat@tty4.service
+try 'no systemd, and a link to vtium' refuses '' 'vtium stays installed. systemd does not run here' preun
+if grep -E 'kmscon|getty@tty1' log; then echo 'FAIL the message names links of others'; failed=$((failed + 1)); fi
+for line in 'rm /etc/systemd/system/getty.target.wants/vtium-seat@tty4.service' \
+    'systemctl add-wants getty.target getty@tty4.service'; do
+    count=$((count + 1))
+    if grep -Fxq "  $line" log; then echo "ok   the message says: $line"; else
+        echo "FAIL the message lacks: $line"; failed=$((failed + 1)); fi
 done
+printf '%s\n' vtium-minspec vtium >providers
+try 'no systemd, and a replacement' goes-on '' '' preun
+fresh
+rm -r root/run/systemd root/etc
+try 'no systemd, and no folder for links' goes-on '' '' preun
+
+fresh
+try 'vtium-terminfo stays while vtium is there' refuses '' 'vtium is still installed' terminfo
+try 'an upgrade of vtium-terminfo' goes-on '' '' terminfo 1
+rm -r root/usr
+try 'vtium-terminfo goes after vtium' goes-on '' '' terminfo
+echo "test-policy-removal: $((count - failed)) of $count cases passed"
+[[ $failed == 0 ]]

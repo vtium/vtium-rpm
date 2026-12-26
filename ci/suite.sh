@@ -102,3 +102,20 @@ read_target() {
     [[ $1 == vtium ]] || target+=-$1
     tag=$target-v$upstream-$revision
 }
+
+# ask_spec PROGRAM fedora|tumbleweed|here ARGUMENT... passes the arguments to
+# rpmspec, with PROGRAM's spec as the distribution reads it. "here" stands for
+# the distribution that this runs on, with its own macros.
+ask_spec() {
+    local program=$1 defines=()
+    case $2 in
+        fedora) defines=(--define 'dist .fc44') ;;
+        tumbleweed) defines=(--define 'suse_version 1699') ;;
+        here) ;;
+        *) return 1 ;;
+    esac
+    shift 2
+    read_suite "$program" || return 1
+    rpmspec "$@" "${defines[@]}" --define "upstream $upstream" --define "package_version $version" \
+        --define "revision $revision" "$(dirname "${BASH_SOURCE[0]}")/../$program.spec"
+}

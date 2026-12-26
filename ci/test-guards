@@ -1,0 +1,119 @@
+#!/bin/bash
+# Check that ci/rehearse, ci/build-suite and the workflows still ask the checks
+# that they depend on, and stop when one of them fails. Copies of the scripts
+# run here with stand-ins for docker, rpmbuild and the other scripts.
+# shellcheck disable=SC2016 # the stand-ins expand their own arguments
+set -euo pipefail
+here=$(dirname "$(realpath "$0")")
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+mkdir -p recipe/ci recipe/selinux bin input/fonts
+cp "$here"/{suite.sh,rehearse,build-suite} recipe/ci/
+cp "$here"/../selinux/vtium.{te,fc} recipe/selinux/
+# shellcheck source=ci/suite.sh
+source recipe/ci/suite.sh
+export CALLS=$tmp/calls PATH=$tmp/bin:$PATH
+stand_in() { printf '#!/bin/bash\n%s\n' "$2" >"$1"; chmod 755 "$1"; }
+
+count=0 failed=0
+result() {
+    count=$((count + 1))
+    if [[ -z $2 ]]; then echo "ok   $1"; return; fi
+    echo "FAIL $1: $2"
+    sed 's/^/     /' log
+    failed=$((failed + 1))
+}
+called() { grep -qE -- "$1" calls; }
+
+# A release of each program: small files, and the row that pins them.
+commit=1234567890123456789012345678901234567890
+new_inputs() {
+    local program name v=0.1.0-alpha.19
+    for program in "${programs[@]}"; do
+        mkdir -p "input/$program"
+        for name in .tar.gz -vendor.tar.zst -dependencies.tsv; do echo "$program$name" >"input/$program/$program-$v$name"; done
+        (cd "input/$program"; sha256sum -- "$program"-* >SHA256SUMS)
+        write_suite "$program" "$v" 1 "$commit" 1800000000 "$(sha256sum <"input/$program/SHA256SUMS" | cut -c1-64)"
+    done
+    echo font >input/fonts/font.zip
+    printf 'font.zip\t%s\thttps://example.org/font.zip\n' "$(sha256sum <input/fonts/font.zip | cut -c1-64)" >recipe/ci/fonts.tsv
+}
+: >recipe/ci/suite.tsv
+new_inputs
+
+# ci/rehearse asks ci/verify about each program before anything runs.
+stand_in recipe/ci/verify 'echo "verify $*" >>"$CALLS"; [[ $1 != "${BAD-}" ]]'
+stand_in recipe/ci/test-packages 'echo "test-packages $*" >>"$CALLS"; [[ ${BAD-} != packages ]]'
+stand_in bin/docker 'echo "docker $*" >>"$CALLS"; [[ "$1 ${BAD-}" != "run build" ]]'
+export FEDORA_BUILDER=fb FEDORA_CLIENT=fc SUSE_BUILDER=sb SUSE_CLIENT=sc
+rehearse() { : >calls; rm -rf out; BAD=$1 recipe/ci/rehearse fedora input out >log 2>&1; }
+bad=''
+rehearse '' || bad='it failed'
+for program in "${programs[@]}"; do called "^verify $program $tmp/input/$program\$" || bad="it did not check $program"; done
+called '^docker run .*/recipe/ci/build-suite$' || bad='it did not build'
+called '^test-packages fedora ' || bad='it did not try the packages'
+result 'rehearse checks each release, builds, and tries the packages' "$bad"
+for program in "${programs[@]}"; do
+    bad=
+    if rehearse "$program"; then bad='it went on'; fi
+    if called '^docker'; then bad='it used a container'; fi
+    result "rehearse stops when ci/verify refuses $program" "$bad"
+done
+bad=''
+if rehearse build || called '^test-packages'; then bad='it went on'; fi
+result 'rehearse stops when the build fails' "$bad"
+bad=''
+if rehearse packages; then bad='it succeeded'; fi
+result 'rehearse fails when a scenario fails' "$bad"
+
+# ci/build-suite, with its folders here.
+sed -i "s|/recipe|$tmp/recipe|g; s|/input/|$tmp/input/|g; s|/work|$tmp/work|g; s|^\[\[ -f /.dockerenv && .*|:|" recipe/ci/build-suite
+for tool in rpm rustc cargo; do stand_in "bin/$tool" ''; done
+stand_in bin/rpmbuild 'echo "rpmbuild ${*: -1}" >>"$CALLS"'
+build() { : >calls; rm -rf work; recipe/ci/build-suite "$@" >log 2>&1; }
+bad=''
+build vtium vtium-config || bad='it failed'
+[[ $(<calls) == "$(printf "rpmbuild $tmp/recipe/%s.spec\n" vtium{,} vtium-config{,})" ]] || bad='it did not build each program twice'
+result 'build-suite builds from the files that ci/suite.tsv pins' "$bad"
+refuses() {
+    local bad=
+    if build "$2" || called rpmbuild; then bad='it built'; fi
+    result "build-suite stops at $1" "$bad"
+    new_inputs
+}
+for program in "${programs[@]}"; do
+    # Another file, in a list of checksums that fits it.
+    echo x >>"input/$program/$program-0.1.0-alpha.19-vendor.tar.zst"
+    (cd "input/$program"; sha256sum -- "$program"-* >SHA256SUMS)
+    refuses "another SHA256SUMS of $program" "$program"
+    echo x >>"input/$program/$program-0.1.0-alpha.19.tar.gz"
+    refuses "another source of $program" "$program"
+done
+echo x >>input/fonts/font.zip
+refuses 'another font' vtium
+
+# The workflows. order FILE LINE...: FILE has each line once, in this order.
+order() {
+    local file=$here/../.github/workflows/$1 name=$1 line at last=0 bad=
+    shift
+    : >log
+    for line; do
+        at=$(sed 's/^[ -]*//' "$file" | grep -nFx -- "$line" | cut -d: -f1) || true
+        if ! [[ $at =~ ^[0-9]+$ && $at -gt $last ]]; then bad="'$line' is missing, there twice, or too late"; break; fi
+        last=$at
+    done
+    if grep -n 'continue-on-error' "$file" >log; then bad='a step may fail'; fi
+    result "$name keeps its checks in order" "$bad"
+}
+order delivery.yml 'run: ci/check-release "$(jq -er .tag_name release.json)" assets' \
+    'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' 'needs: check' \
+    'uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
+order console.yml 'run: ci/test' 'needs: test' \
+    'docker run --rm --network none -v "$PWD:/recipe:ro" "$builder" /recipe/ci/check-recipe "$DISTRO"' \
+    'ci/fetch-inputs "$RUNNER_TEMP/inputs"' 'ci/fetch-inputs --released "$RUNNER_TEMP/inputs"' \
+    'ci/rehearse "$DISTRO" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"' \
+    'ci/artifact "$program" "$DISTRO" "$RUNNER_TEMP/rpm/trial/unsigned" "$RUNNER_TEMP/review/$program"' \
+    'uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+echo "test-guards: $((count - failed)) of $count cases passed"
+[[ $failed == 0 ]]

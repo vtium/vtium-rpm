@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
 failed=()
-for tool in git gpg jq rpm rpmbuild rpmdb rpmkeys rpmsign shellcheck ssh-keygen; do
+for tool in git gpg jq rpm rpmbuild rpmdb rpmkeys rpmsign rpmspec shellcheck ssh-keygen; do
     command -v "$tool" >/dev/null || { echo "ci/test needs $tool" >&2; exit 1; }
 done
 run() {
@@ -14,10 +14,13 @@ run() {
     if ! "$@"; then failed+=("$1"); fi
 }
 mapfile -t scripts < <(grep -lE '^#!/bin/bash$' ci/* ci/native/* 2>/dev/null)
-run shellcheck -x "${scripts[@]}" ci/suite.sh
+run shellcheck -x "${scripts[@]}" ci/suite.sh ci/relations.sh
 run bash -n ci/native/packages
 run bash -n ci/native/images
+run ci/test-specs
+run ci/test-policy-removal spec
 run ci/native/test-check-denials
+run ci/test-guards
 run ci/test-artifact
 run ci/test-release
 run ci/test-check-release
