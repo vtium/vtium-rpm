@@ -93,7 +93,7 @@ gpgkey=file:///etc/pki/rpm-gpg/vtium-test.asc
 | [Fedora DNF](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html) | `dnf install vtium` | `dnf remove vtium` |
 | [openSUSE zypper](https://manpages.opensuse.org/Tumbleweed/libzypp/zypp.conf.5.en.html) | `zypper install --recommends vtium` | `zypper remove --clean-deps vtium` |
 
-Before accepting a key prompt, compare its full fingerprint with the signing step's public key. Run `rpm -V vtium` after installation. A successful verification prints nothing.
+Before accepting a key prompt, compare its full fingerprint with the signing step's public key. Run `rpm -V vtium` after installation. A successful verification prints nothing. Remove the packages from the running system, because only there can vtium give its virtual terminals back. [Remove the trial from a guest](selinux/README.md#remove-the-trial-from-a-guest) says when a removal is refused, and what to do then.
 
 ## Before publication
 

@@ -215,8 +215,10 @@ requires: /usr/bin/login
 requires: /usr/bin/systemd-sysusers
 requires: libEGL.so.1()(64bit)
 requires: libgbm.so.1()(64bit)
+requires: findutils
 requires: grep
 requires: policycoreutils
+requires: sed
 requires: selinux-policy-targeted
 requires: systemd
 requires: vtium-terminfo = $(full vtium new)
@@ -423,6 +425,35 @@ scenario_removal_orders() {
     lacks vtium-terminfo
     left
     checked 'vtium-terminfo installs and goes alone'
+}
+
+# Where systemd does not run, such as in a rescue chroot, vtium cannot give
+# its VTs back. The removal is refused while links to its units exist, and the
+# message holds the commands that make it work. scenario_alone removes the
+# package without such links.
+scenario_removal_offline() {
+    local units=/etc/systemd/system unit=/usr/lib/systemd/system/vtium@.service n
+    [[ ! -e /run/systemd/system ]]
+    run "${install_alone[@]}" vtium
+    # What vtium console enable --direct --all makes of a running system.
+    mkdir -p "$units/getty.target.wants"
+    rm -f "$units/getty.target.wants/getty@tty1.service"
+    ln -sf "$unit" "$units/autovt@.service"
+    for n in 1 2 3; do ln -s "$unit" "$units/getty.target.wants/vtium@tty$n.service"; done
+    refused "${typed[@]}"
+    has new vtium vtium-terminfo
+    said 'vtium stays installed. systemd does not run here'
+    # Follow the message.
+    sed -nE 's/^(>>> )?  ((rm|systemctl) .*)$/\2/p' /tmp/log >/tmp/commands
+    cat /tmp/commands
+    [[ $(grep -c '^rm ' /tmp/commands) == 4 && $(grep -c '^systemctl ' /tmp/commands) == 3 ]] || fail 'the message lacks a command'
+    run bash -e /tmp/commands
+    remove_again
+    lacks vtium vtium-terminfo
+    if find "$units/" -xtype l | grep .; then fail 'a link points at nothing'; fi
+    for n in 1 2 3; do [[ $units/getty.target.wants/getty@tty$n.service -ef /usr/lib/systemd/system/getty@.service ]]; done
+    [[ $(readlink -f /usr/lib/systemd/system/autovt@.service) == /usr/lib/systemd/system/getty@.service ]]
+    checked 'the commands of the message remove the links and enable getty, and then the removal works'
 }
 
 # From one build to the next, with settings of the person's own.

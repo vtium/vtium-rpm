@@ -83,6 +83,8 @@ The removal test first attempts to erase the console with its service running. T
 
 **A refused removal can still take the other packages away.** `dnf remove vtium` also removes `vtium-config`, `vtium-tools` and `vtium-tools-vt`, and goes on with them after `vtium` refuses. zypper stops at `vtium`, and has removed some of the others by then. `vtium-terminfo` refuses to go while `vtium` is installed, because every session on the console needs its terminal description. If you keep the console, run `dnf install` or `zypper install` with `vtium-config vtium-tools vtium-tools-vt`. When you try the removal again with zypper, name every package that is left, because zypper has forgotten that they came along with `vtium`.
 
+**Remove the packages from the running system.** Where systemd does not run, such as in a rescue chroot, vtium cannot give its VTs back to getty. The removal is then refused while `/etc/systemd/system` holds links to vtium's units. The message lists the links, and the commands that delete them and enable getty. An image build has no such links, so the packages can be removed there.
+
 The [offline test](../ci/test-policy-removal) runs the installed scriptlets with simulated service changes. On a running systemd system, a failed disable, or a new `vtium_t` or `vtium_image_t` process during disable, stops the erase. If the final check detects a late start after the files are gone, the RPM leaves the module loaded. These checks sample the process list. They cannot prevent a concurrent manual start.
 
 Keep the recovery connection open. Check the remaining state before retrying.

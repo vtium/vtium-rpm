@@ -12,7 +12,7 @@ BuildRequires:  ncurses-devel
 BuildRequires:  policycoreutils-devel
 Requires(post): policycoreutils selinux-tools
 Requires(postun): policycoreutils selinux-tools procps
-Requires(preun):  procps selinux-tools grep
+Requires(preun):  procps selinux-tools findutils grep sed
 %else
 Release:        %{revision}%{?dist}
 BuildRequires:  ncurses
@@ -22,7 +22,7 @@ Requires:       systemd-pam
 %define linkdupes_paths %{buildroot}%{_datadir}
 Requires(post): policycoreutils libselinux-utils
 Requires(postun): policycoreutils libselinux-utils procps-ng
-Requires(preun):  procps-ng libselinux-utils grep
+Requires(preun):  procps-ng libselinux-utils findutils grep sed
 %endif
 Source6:        vtium.te
 Source7:        vtium.fc
@@ -214,6 +214,27 @@ if [ "$1" -eq 0 ]; then
     if [ "$providers" = vtium ]; then
         if [ -d /run/systemd/system ]; then
             vtium console disable --all || exit 1
+        elif [ -d /etc/systemd/system ]; then
+            # vtium console changes nothing where systemd does not run, such
+            # as in a rescue chroot. The links would then name units that are
+            # gone, and the next boot would have no login on these VTs. An
+            # image build has no such links, so the removal goes on there.
+            links=$(find /etc/systemd/system/ -type l -lname '*/vtium*@.service') || exit 1
+            if [ -n "$links" ]; then
+                links=$(printf '%%s\n' "$links" | LC_ALL=C sort)
+                {
+                    echo 'vtium stays installed. systemd does not run here, so vtium cannot give its VTs'
+                    echo 'back to getty. These links start vtium. Without the package, the VTs would have'
+                    echo 'no text login:'
+                    printf '%%s\n' "$links" | sed 's/^/  /'
+                    echo 'Boot the system and remove the package there. To remove it here, delete the'
+                    echo 'links and enable getty first, with these commands:'
+                    printf '%%s\n' "$links" | sed 's/^/  rm /'
+                    printf '%%s\n' "$links" |
+                        sed -n 's|^.*/getty\.target\.wants/vtium.*@\(tty[0-9]*\.service\)$|  systemctl add-wants getty.target getty@\1|p'
+                } >&2
+                exit 1
+            fi
         fi
     fi
     # An activation may have raced the change to the getty links.

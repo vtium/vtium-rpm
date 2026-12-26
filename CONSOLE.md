@@ -50,6 +50,7 @@ A separate container signs the RPMs and indexes with a disposable key. Then each
 | `alone` | `vtium` without the recommended packages, a `vtium.conf` written by hand, the removal scripts, and what a removal leaves |
 | `removal_refused` | The removal that a person types is refused while a console runs, and `vtium` and `vtium-terminfo` stay. The removal works afterwards. |
 | `removal_orders` | `vtium` and `vtium-terminfo` go in either order, and `vtium-terminfo` goes alone |
+| `removal_offline` | Without a running systemd, the removal is refused while links to vtium's units exist. The commands of its message make it work. |
 | `everything` | The default installation. Every program runs, vtium-config reads a font through the font helper, and the License tags cover the crates. |
 | `vt_offered` | Another repository offers a package that holds `/usr/bin/vt`, and it stays out |
 | `vt_taken` | Another package holds `/usr/bin/vt` before, or arrives in the same step |
