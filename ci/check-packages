@@ -19,6 +19,8 @@ case "$distro" in
         install_alone=("${manager[@]}" --setopt=install_weak_deps=False install)
         upgrade=("${manager[@]}" upgrade)
         remove=("${manager[@]}" remove)
+        # The command of the README, which a person types.
+        typed=("${remove[@]}" vtium)
         at() { echo "$1-$2.x86_64"; }
         ;;
     tumbleweed)
@@ -29,6 +31,7 @@ case "$distro" in
         install_alone=("${manager[@]}" install --repo vtium --no-recommends)
         upgrade=("${manager[@]}" update --repo vtium)
         remove=("${manager[@]}" --no-refresh remove)
+        typed=("${remove[@]}" --clean-deps vtium)
         at() { echo "$1=$2"; }
         # The container images and the Minimal-VM images of openSUSE carry a
         # package that turns recommended packages off. A usual installation
@@ -229,6 +232,7 @@ END
                 printf 'requires: %s\n' selinux-tools procps /usr/bin/env
             fi
             ;;
+        vtium-terminfo) echo 'requires: /bin/sh' ;;
         vtium-config)
             cat <<END
 requires: vtium >= $first
@@ -357,6 +361,68 @@ scenario_vt_taken() {
     has new vtium vtium-config vtium-tools
     [[ $(vt) == 'another vt' ]] || fail 'the other vt changed'
     checked 'vtium and another vt install in one step'
+}
+
+# After a refused removal, dnf removes everything with the same command. zypper
+# has forgotten which packages came along with vtium, so it needs each name.
+remove_again() {
+    local names
+    if [[ $distro == fedora ]]; then
+        run "${typed[@]}"
+    else
+        mapfile -t names < <(rpm -qa --qf '%{NAME}\n' 'vtium*')
+        run "${remove[@]}" "${names[@]}"
+    fi
+}
+# While a console runs, the removal that a person types is refused. dnf goes on
+# with the other packages then, and the console still needs its terminal
+# description. ps and selinuxenabled stand in for a console under SELinux.
+scenario_removal_refused() {
+    local tool
+    run "${install[@]}" vtium
+    for tool in ps selinuxenabled; do
+        tool=$(command -v "$tool")
+        mv "$tool" "$tool.real"
+        printf '#!/bin/sh\necho system_u:system_r:vtium_t:s0\n' >"$tool"
+        chmod 755 "$tool"
+    done
+    refused "${typed[@]}"
+    said 'Stop the VTium consoles from a recovery login'
+    has new vtium vtium-terminfo
+    infocmp -x xterm-vtium >/dev/null
+    checked 'a refused removal keeps the console and its terminal description'
+    for tool in ps selinuxenabled; do
+        tool=$(command -v "$tool")
+        mv "$tool.real" "$tool"
+    done
+    remove_again
+    lacks "${packages[@]}"
+    left
+    checked 'the removal works once no console runs'
+}
+
+# vtium-terminfo refuses to go while the console is there. A removal of both
+# works in either order, and vtium-terminfo goes alone where it came alone.
+scenario_removal_orders() {
+    local order
+    for order in 'vtium vtium-terminfo' 'vtium-terminfo vtium' vtium-terminfo; do
+        run "${install_alone[@]}" vtium
+        # shellcheck disable=SC2086 # one name a word
+        run "${remove[@]}" $order
+        lacks vtium vtium-terminfo
+        run "${install_alone[@]}" vtium
+        [[ $order == *' '* ]] || order+=' vtium'
+        # shellcheck disable=SC2086
+        run rpm -e $order
+        lacks vtium vtium-terminfo
+        checked "removed as: $order"
+    done
+    run "${install_alone[@]}" vtium-terminfo
+    lacks vtium
+    run "${remove[@]}" vtium-terminfo
+    lacks vtium-terminfo
+    left
+    checked 'vtium-terminfo installs and goes alone'
 }
 
 # From one build to the next, with settings of the person's own.

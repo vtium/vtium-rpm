@@ -79,7 +79,9 @@ A shell alone could be the recovery getty. The clean guest visits VTs 1, 2, 4, 5
 
 ## Remove the trial from a guest
 
-The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes every package, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT. A refused removal of `vtium` can already have removed `vtium-config`, which depends on it. Install `vtium-config` again if you keep the console.
+The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes every package, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT.
+
+**A refused removal can still take the other packages away.** `dnf remove vtium` also removes `vtium-config`, `vtium-tools` and `vtium-tools-vt`, and goes on with them after `vtium` refuses. zypper stops at `vtium`, and has removed some of the others by then. `vtium-terminfo` refuses to go while `vtium` is installed, because every session on the console needs its terminal description. If you keep the console, run `dnf install` or `zypper install` with `vtium-config vtium-tools vtium-tools-vt`. When you try the removal again with zypper, name every package that is left, because zypper has forgotten that they came along with `vtium`.
 
 The [offline test](../ci/test-policy-removal) runs the installed scriptlets with simulated service changes. On a running systemd system, a failed disable, or a new `vtium_t` or `vtium_image_t` process during disable, stops the erase. If the final check detects a late start after the files are gone, the RPM leaves the module loaded. These checks sample the process list. They cannot prevent a concurrent manual start.
 

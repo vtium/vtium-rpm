@@ -86,10 +86,13 @@ remove_pair() {
     # First prove that the RPM refuses to unload a live domain.
     if [[ $(cat guest) == upgrade ]] || systemctl is-active --quiet vtium@tty3.service; then
         systemctl is-active vtium@tty3.service
-        # vtium-config depends on vtium, so a removal of vtium takes both.
-        if rpm -e vtium vtium-config > /run/a18/refused 2>&1; then exit 1; fi
+        # vtium-config depends on vtium, and dnf takes vtium-terminfo along
+        # too. The running sessions still need that one.
+        if rpm -e vtium vtium-config vtium-terminfo > /run/a18/refused 2>&1; then exit 1; fi
         grep -F 'Stop the VTium consoles' /run/a18/refused
-        rpm -q vtium
+        grep -F 'vtium is still installed' /run/a18/refused
+        rpm -q vtium vtium-terminfo
+        infocmp -x xterm-vtium >/dev/null
         systemctl is-active vtium@tty3.service
     fi
     systemctl stop 'vtium@tty*.service'

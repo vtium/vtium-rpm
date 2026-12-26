@@ -240,6 +240,14 @@ if [ "$1" -eq 0 ]; then
     fi
 fi
 
+%preun terminfo
+# dnf goes on when the scriptlet above refuses, and would remove this package
+# from under the sessions that use it.
+if [ "$1" -eq 0 ] && [ -e /usr/libexec/vtium/vtium ]; then
+    echo 'vtium is still installed, and its sessions need vtium-terminfo. Remove vtium first.' >&2
+    exit 1
+fi
+
 %files
 %{_datadir}/selinux/packages/vtium.pp
 /usr/libexec/vtium
