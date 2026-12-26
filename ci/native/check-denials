@@ -7,16 +7,30 @@
 # A line of the list names the source type, the target type, the class and the
 # permission. What the guest's own questions to the policy leave in the log
 # has no process, and does not count.
+#
+# The guests always show some of the known denials, so logs without any mean
+# that the denials did not reach them. In each login, ci/native/images makes
+# the image helper open a picture in ~/.ssh, and SELinux logs that every time.
 set -euo pipefail
 export LC_ALL=C
-[[ $# -gt 0 ]]
+die() { echo "check-denials: $*" >&2; exit 1; }
+[[ $# -gt 0 ]] || die 'no log to check'
 known=$(dirname "$(realpath "$0")")/denials
-found=$(cat -- "$@" | tr -d '\r' | grep -a 'denied  {' | grep -a 'pid=[0-9]' |
-    sed -E 's/.*denied  \{ ([^}]*) \}.*scontext=[^:]*:[^:]*:([^: ]*)[^ ]* tcontext=[^:]*:[^:]*:([^: ]*)[^ ]* tclass=([a-z0-9_]*).*/\2 \3 \4 \1/' |
-    sort -u) || true
+provoked='vtium_image_t ssh_home_t dir search'
+found=
+for log; do
+    [[ -f $log && -r $log && -s $log ]] || die "$log is missing or empty"
+    here=$(tr -d '\r' <"$log" | grep -a 'denied  {' | grep -a 'pid=[0-9]' |
+        sed -E 's/.*denied  \{ ([^}]*) \}.*scontext=[^:]*:[^:]*:([^: ]*)[^ ]* tcontext=[^:]*:[^:]*:([^: ]*)[^ ]* tclass=([a-z0-9_]*).*/\2 \3 \4 \1/' |
+        sort -u) || true
+    if [[ $(basename "$(dirname "$log")") == login ]] && ! grep -Fxq "$provoked" <<<"$here"; then
+        die "$log lacks the denial that every login provokes: $provoked"
+    fi
+    found+=$here$'\n'
+done
+found=$(sed '/^$/d' <<<"$found" | sort -u)
 new=$(comm -23 <(printf '%s\n' "$found" | sed '/^$/d') <(sort -u "$known"))
-if [[ -n $new ]]; then
-    printf 'SELinux denies something new:\n%s\n' "$new" >&2
-    exit 1
-fi
-echo "No new denials in $# logs. Known ones: $(printf '%s\n' "$found" | sed '/^$/d' | wc -l)"
+[[ -z $new ]] || die "SELinux denies something new:"$'\n'"$new"
+count=$(comm -12 <(printf '%s\n' "$found") <(sort -u "$known") | wc -l)
+[[ $count -gt 0 ]] || die "no known denial in $# logs, so the denials did not reach them"
+echo "No new denials in $# logs. Known ones: $count"

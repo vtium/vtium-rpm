@@ -1,0 +1,51 @@
+#!/bin/bash
+# Test ci/native/check-denials on small logs that this script writes.
+set -euo pipefail
+check=$(dirname "$(realpath "$0")")/check-denials
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+# avc SOURCE TARGET CLASS PERMISSION [PROCESS]: a line as the guests log it.
+avc() {
+    printf 'Dec 26 02:14:47 guest audit[998]: AVC avc:  denied  { %s } for %s comm="x" scontext=system_u:system_r:%s:s0 tcontext=system_u:object_r:%s:s0:c1.c2 tclass=%s permissive=0\r\n' \
+        "$4" "${5- pid=998}" "$1" "$2" "$3"
+}
+count=0 failed=0
+# try NAME PATTERN LOG...: without a PATTERN, the check has to pass.
+try() {
+    local name=$1 pattern=$2 status=0 bad=
+    shift 2
+    count=$((count + 1))
+    "$check" "$@" >log 2>&1 || status=$?
+    if [[ -z $pattern ]]; then
+        [[ $status == 0 ]] || bad="it ended with $status"
+    elif [[ $status == 0 ]]; then bad='it passed'
+    elif ! grep -qF -- "$pattern" log; then bad="it did not say '$pattern'"
+    fi
+    if [[ -z $bad ]]; then echo "ok   $name"; return; fi
+    echo "FAIL $name: $bad"
+    sed 's/^/     /' log
+    failed=$((failed + 1))
+}
+mkdir -p clean/{install,login} upgrade/{login,remove}
+echo A18-PASS >clean/install/events
+{ avc vtium_image_t ssh_home_t dir search; avc vtium_t kmsg_device_t chr_file read; } >clean/login/events
+cp clean/login/events upgrade/login/events
+avc vtium_t kmsg_device_t chr_file read >upgrade/remove/events
+try 'known denials' '' ./*/*/events
+try 'a recovery run, which has no login' '' clean/install/events upgrade/remove/events
+avc vtium_t shadow_t file write >>upgrade/remove/events
+try 'a new denial' 'vtium_t shadow_t file write' ./*/*/events
+avc vtium_t kmsg_device_t chr_file read >upgrade/remove/events
+avc vtium_t shadow_t file write '' >>upgrade/remove/events
+try 'a question to the policy, without a process' '' ./*/*/events
+avc vtium_t kmsg_device_t chr_file read >upgrade/login/events
+try 'a login without the denial that it provokes' 'upgrade/login/events lacks the denial' ./*/*/events
+: >upgrade/login/events
+try 'an empty log' 'upgrade/login/events is missing or empty' ./*/*/events
+cp clean/login/events upgrade/login/events
+try 'a missing log' 'upgrade/live/events is missing or empty' ./*/*/events upgrade/live/events
+try 'logs without any denial' 'the denials did not reach them' clean/install/events
+try 'no log' 'no log to check'
+echo "test-check-denials: $((count - failed)) of $count cases passed"
+[[ $failed == 0 ]]

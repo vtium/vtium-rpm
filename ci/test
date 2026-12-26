@@ -17,6 +17,7 @@ mapfile -t scripts < <(grep -lE '^#!/bin/bash$' ci/* ci/native/* 2>/dev/null)
 run shellcheck -x "${scripts[@]}" ci/suite.sh
 run bash -n ci/native/packages
 run bash -n ci/native/images
+run ci/native/test-check-denials
 run ci/test-artifact
 run ci/test-release
 run ci/test-check-release
