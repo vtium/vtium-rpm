@@ -1,0 +1,144 @@
+#!/bin/bash
+# Test ci/check-release on releases that this script makes, with small
+# packages, a disposable package key and a disposable tag key. It uses no
+# network, and changes nothing here. Every case runs, whatever the one before
+# it did. The last line says how many failed.
+#
+# Needs bash, git, gpg, jq, rpmbuild, rpmkeys, rpmsign and ssh-keygen.
+set -euo pipefail
+here=$(dirname "$(realpath "$0")")
+tmp=$(mktemp -d)
+cd "$tmp"
+trap 'gpgconf --kill all; rm -rf -- "$tmp"' EXIT
+export GNUPGHOME=$tmp/gpg HOME=$tmp GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
+mkdir -m700 "$GNUPGHOME"
+mkdir -p "$tmp/repo/ci" "$tmp/build"
+rpmdb --dbpath "$tmp/db" --initdb
+git config --global user.name test
+git config --global user.email test@example.org
+git config --global init.defaultBranch main
+git config --global gpg.format ssh
+git config --global user.signingkey "$tmp/key"
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/other-key"
+newkey() {
+    gpg --batch --quiet --passphrase '' --quick-gen-key "$1 <$1@example.invalid>" rsa3072 sign 1d 2>/dev/null
+    gpg --batch --quiet --with-colons --list-secret-keys "$1" 2>/dev/null | awk -F: '$1 == "fpr" && !n++ { print $10 }'
+}
+key=$(newkey release)
+other=$(newkey other)
+
+# The present release of each program, whatever ci/suite.tsv names now.
+cd "$tmp/repo"
+git init -q
+cp "$here"/{suite.sh,check-release} ci/
+commit=1234567890123456789012345678901234567890
+for program in vtium vtium-config vtium-tools; do
+    printf '%s\t0.1.0-alpha.19\t2\t%s\t1800000000\t%s\n' "$program" "$commit" "$commit${commit:0:24}"
+done >ci/suite.tsv
+echo "test@example.org namespaces=\"git\" $(cut -d' ' -f1,2 "$tmp/key.pub")" >ci/allowed_signers
+gpg --batch --armor --export "$key" >ci/release.asc
+sed -i "s/^fingerprint=.*/fingerprint=$key/" ci/check-release
+git add ci
+git commit -qm recipe
+# shellcheck source=ci/suite.sh
+source ci/suite.sh
+
+count=0
+failures=()
+# check NAME PATTERN: an empty PATTERN means that the check has to pass.
+check() {
+    local status=0 bad=
+    count=$((count + 1))
+    ci/check-release "$tag" "$dir" >"$tmp/log" 2>&1 || status=$?
+    if [[ -z $2 ]]; then
+        [[ $status == 0 ]] || bad="it ended with $status"
+    elif [[ $status == 0 ]]; then bad='it passed'
+    elif ! grep -qF -- "$2" "$tmp/log"; then bad="it did not say '$2'"
+    fi
+    if [[ -z $bad ]]; then echo "ok   $1"; return; fi
+    echo "FAIL $1: $bad"
+    sed 's/^/     /' "$tmp/log"
+    failures+=("$1")
+}
+# package FILE KEY: a package that is called what rpmbuild calls FILE.
+package() {
+    local name=${1%.rpm} arch release version
+    arch=${name##*.}; name=${name%.*}
+    release=${name##*-}; name=${name%-*}
+    version=${name##*-}; name=${name%-*}
+    printf 'Name: %s\nVersion: %s\nRelease: %s\nSummary: x\nLicense: MIT\nBuildArch: %s\n%%description\nx\n%%files\n' \
+        "$name" "$version" "$release" "$arch" >"$tmp/x.spec"
+    rpmbuild -bb --quiet --define "_dbpath $tmp/db" --define "_topdir $tmp/top" --define "_rpmdir $tmp/build" --define '_rpmfilename %%{NAME}.rpm' "$tmp/x.spec" 2>"$tmp/log" ||
+        { cat "$tmp/log"; exit 1; }
+    mv "$tmp/build/$name.rpm" "$dir/${1//\~/-}"
+    [[ -n $2 ]] || return 0
+    # Ubuntu's rpm looks for gpg under another name.
+    rpmsign --define "__gpg $(command -v gpg)" --define "_openpgp_sign_id $2" --define "_gpg_name $2" \
+        --addsign "$dir/${1//\~/-}" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
+}
+sums() { (cd "$dir"; sha256sum -- "${assets[@]}" delivery.json >SHA256SUMS); }
+approve() { git tag -f -s -m "$(cd "$dir"; sha256sum SHA256SUMS)" "$tag" >/dev/null; }
+release() {
+    read_target "$1" "$2"
+    dir=$tmp/download
+    rm -rf -- "$dir"
+    mkdir "$dir"
+    for file in "${native[@]}"; do package "$file" "$key"; done
+    jq -n --arg tag "$tag" --arg fingerprint "$key" '{$tag, $fingerprint}' >"$dir/delivery.json"
+    sums
+    approve
+}
+for distro in fedora tumbleweed; do
+    for program in "${programs[@]}"; do
+        release "$program" "$distro"
+        check "$tag" ''
+    done
+done
+tag=$tag-x
+check 'a tag that ci/suite.tsv does not name' 'names no release'
+
+# One defect at a time.
+release vtium-tools fedora
+echo x >"$dir/more"
+check 'one file more' 'holds other files'
+release vtium-tools fedora
+rm "$dir/${assets[1]}"
+check 'one package less' 'holds other files'
+release vtium-tools fedora
+echo x >>"$dir/${assets[1]}"
+check 'a changed package' 'SHA256SUMS lists other files'
+sums
+check 'a list that the tag does not sign' 'signs another SHA256SUMS'
+release vtium-tools fedora
+package "${native[1]}" ''
+sums; approve
+check 'a package without a signature' "the release key did not sign ${assets[1]}"
+package "${native[1]}" "$other"
+sums; approve
+check 'a package by another key' "the release key did not sign ${assets[1]}"
+package "${native[1]/tools/other}" "$key"
+mv "$dir/vtium-other-vt-0.1.0-alpha.19-2.fc44.noarch.rpm" "$dir/${assets[1]}"
+sums; approve
+check 'another package under the name' "${assets[1]} is another package"
+release vtium-tools fedora
+jq '.tag = "x"' "$dir/delivery.json" >"$tmp/x.json"
+mv "$tmp/x.json" "$dir/delivery.json"
+sums; approve
+check 'the receipt of another release' 'delivery.json is of another release'
+release vtium-tools fedora
+git -c user.signingkey="$tmp/other-key" tag -f -s -m "$(cd "$dir"; sha256sum SHA256SUMS)" "$tag" >/dev/null
+check 'a tag by another key' "the maintainer's key did not sign"
+release vtium fedora
+old=$(git rev-parse "refs/tags/$tag")
+release vtium-tools fedora
+git update-ref "refs/tags/$tag" "$old"
+check 'the signed tag of another name' 'holds the signed tag of another name'
+release vtium-tools fedora
+git commit -q --allow-empty -m later
+check 'a tag of an earlier commit' 'is not the checked out commit'
+sed -i "s/\(0.1.0-alpha.19\)\t/\1+${commit:0:12}\t/" ci/suite.tsv
+read_target vtium-tools fedora
+check 'a trial' 'is a trial'
+echo "test-check-release: $((count - ${#failures[@]})) of $count cases passed"
+[[ ${#failures[@]} == 0 ]]
