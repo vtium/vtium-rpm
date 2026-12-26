@@ -1,36 +1,43 @@
 #!/bin/bash
-# Run with a local vtium checkout containing the signed release tag.
+# Check a program's release before anything is built from it.
+#
+#   ci/verify PROGRAM DIRECTORY
+#
+# DIRECTORY holds the release's tag in tag.git and its files, as
+# ci/fetch-inputs downloads them. ci/suite.tsv names the release. The check
+# ties the maintainer's signature on the tag, the commit, the list of
+# checksums, the files and the workflow that made them together.
+#
+# Needs git, ssh-keygen and a gh that is logged in.
 set -euo pipefail
-if [[ $# != 2 && ( $# != 3 || ${3-} != --console ) ]]; then
-    echo "Usage: ci/verify VTIUM_CHECKOUT RELEASE_DIRECTORY [--console]" >&2
-    exit 2
-fi
-ci=$(realpath "$(dirname "$0")")
-repo=$(realpath -e "$1")
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
+die() { echo "verify: $*" >&2; exit 1; }
+[[ $# == 2 ]] || { echo 'usage: ci/verify PROGRAM DIRECTORY' >&2; exit 2; }
+program=$1
+read_suite "$program"
+[[ $trial == no ]] || die "$program $upstream is a trial, which has no signed tag"
 cd "$2"
-verify_release() {
-    local tag=$1 commit=$2 sums=$3 file
-    shift 3
-    git -C "$repo" -c gpg.ssh.allowedSignersFile="$ci/allowed_signers" \
-        -c gpg.minTrustLevel=fully verify-tag "$tag"
-    [[ $(git -C "$repo" rev-parse "$tag^{commit}") == "$commit" ]]
-    for file in "$@"; do
-        sha256sum -- "$file" | grep -Fx -f - "$sums"
-    done
-    for file in "$sums" "$@"; do
-        gh attestation verify "$file" --repo vtium/vtium \
-            --signer-workflow vtium/vtium/.github/workflows/release-vendor.yml \
-            --source-ref "refs/tags/$tag" --source-digest "$commit" --deny-self-hosted-runners
-    done
-}
-sha256sum --strict -c "$ci/source.sha256"
-current=(vtium-0.1.0-alpha.18.tar.gz)
-if [[ $# == 3 ]]; then
-    while IFS=$'\t' read -r name digest _; do
-        printf '%s  %s\n' "$digest" "$name" | sha256sum --strict -c -
-    done <"$ci/inputs.tsv"
-    verify_release v0.1.0-alpha.17 dacbab1473075b185ac5c280af9851658a0f5b8a SHA256SUMS.17 \
-        vtium-0.1.0-alpha.17{.tar.gz,-vendor.tar.zst,-dependencies.tsv}
-    current+=(vtium-0.1.0-alpha.18{-vendor.tar.zst,-dependencies.tsv})
-fi
-verify_release v0.1.0-alpha.18 1ec6e0182f6cf5b94689dd395cda25170c464782 SHA256SUMS "${current[@]}"
+tag=v$upstream
+ref=refs/tags/$tag
+[[ $(git -C tag.git cat-file -t "$ref") == tag ]] || die "$tag of $program is not an annotated tag"
+git -C tag.git -c gpg.ssh.allowedSignersFile="$ci/allowed_signers" -c gpg.minTrustLevel=fully verify-tag "$ref" ||
+    die "the maintainer's key did not sign $tag of $program"
+# The signature covers the name inside the tag, and not the name of the ref.
+# Without this check, the signed tag of an older release passes as this one.
+[[ $(git -C tag.git for-each-ref --format='%(tag)' "$ref") == "$tag" ]] ||
+    die "$tag of $program holds the signed tag of another name"
+[[ $(git -C tag.git rev-parse "$ref^{commit}") == "$commit" ]] || die "$tag of $program is not the commit $commit"
+[[ $(git -C tag.git show -s --format=%ct "$commit") == "$epoch" ]] || die "$commit of $program has another time"
+echo "$sums  SHA256SUMS" | sha256sum --strict --quiet -c - || die "the SHA256SUMS of $program is another one"
+for file in "${files[@]}"; do
+    grep -Fxq -- "$(sha256sum -- "$file")" SHA256SUMS || die "$file is not the one that SHA256SUMS lists"
+done
+for file in SHA256SUMS "${files[@]}"; do
+    gh attestation verify "$file" --repo "vtium/$program" \
+        --signer-workflow "vtium/$program/.github/workflows/release-vendor.yml" \
+        --source-ref "$ref" --source-digest "$commit" --deny-self-hosted-runners ||
+        die "$file has no attestation from the release workflow of $program"
+done
+echo "$program $upstream is the release that ci/suite.tsv names"

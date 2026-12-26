@@ -1,0 +1,52 @@
+#!/bin/bash
+# Download what the packages are built from, and check it.
+#
+#   ci/fetch-inputs INPUTS
+#
+# For each program in ci/suite.tsv, the release's tag and files go to
+# INPUTS/PROGRAM, and ci/verify checks them. The font sources of ci/fonts.tsv
+# go to INPUTS/fonts, and the packages of Alpha 18 that ci/published.sha256
+# lists go to INPUTS/published. A program whose row names a trial has no release:
+# ci/make-trial makes its files, and must have run first.
+#
+# Needs curl, git, ssh-keygen and a gh that is logged in.
+set -euo pipefail
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
+[[ $# == 1 ]] || { echo 'usage: ci/fetch-inputs INPUTS' >&2; exit 2; }
+mkdir -p "$1"
+inputs=$(realpath "$1")
+for program in "${programs[@]}"; do
+    read_suite "$program"
+    if [[ $trial == yes ]]; then
+        if [[ ! -f $inputs/$program/SHA256SUMS ]]; then
+            echo "ci/suite.tsv names a trial of $program, $upstream. Make its files with ci/make-trial first." >&2
+            exit 1
+        fi
+        continue
+    fi
+    if [[ ! -d $inputs/$program ]]; then
+        mkdir "$inputs/$program"
+        download_release "$program" "$upstream" "$inputs/$program"
+    fi
+    "$ci/verify" "$program" "$inputs/$program"
+done
+mkdir -p "$inputs/fonts"
+cd "$inputs/fonts"
+while IFS=$'\t' read -r name digest url; do
+    [[ -f $name ]] || curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 --proto '=https' "$url" -o "$name"
+    echo "$digest  $name" | sha256sum --strict -c -
+done <"$ci/fonts.tsv"
+mkdir -p "$inputs/published"
+cd "$inputs/published"
+while read -r digest name; do
+    case $name in
+        *.fc44.*) tag=fedora-44-x86_64-v0.1.0-alpha.18-1 ;;
+        *.tw.*) tag=tumbleweed-x86_64-v0.1.0-alpha.18-1 ;;
+        *) exit 1 ;;
+    esac
+    [[ -f $name ]] || curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 --proto '=https' \
+        "https://github.com/vtium/vtium-rpm/releases/download/$tag/$name" -o "$name"
+    echo "$digest  $name" | sha256sum --strict -c -
+done <"$ci/published.sha256"

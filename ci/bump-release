@@ -1,0 +1,76 @@
+#!/bin/bash
+# Move a program to a new release in ci/suite.tsv.
+#
+#   ci/bump-release vtium|vtium-config|vtium-tools [TAG]
+#
+# TAG is a tag of that program's repository, such as v0.1.0-alpha.19, and by
+# default the tag of its newest published release. The script downloads the
+# release, runs ci/verify on it, and only then writes the row: the version,
+# revision 1, the commit of the tag, its time and the SHA-256 of the release's
+# SHA256SUMS. A release that fails a check changes nothing. Neither does one
+# that is not newer than the row's, but a trial always makes way for a
+# release.
+#
+# When only the packaging changes, raise the revision in ci/suite.tsv by hand.
+#
+# Needs curl, git, jq, ssh-keygen and a gh that is logged in.
+set -euo pipefail
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
+die() { echo "bump-release: $*" >&2; exit 1; }
+if [[ $# != 1 && $# != 2 || " ${programs[*]} " != *" $1 "* ]]; then
+    echo 'usage: ci/bump-release vtium|vtium-config|vtium-tools [TAG]' >&2
+    exit 2
+fi
+program=$1
+form='^v[0-9]+(\.[0-9]+)*(-[a-z][a-z0-9.]*)?$'
+# newest TAG...: the tag that sorts last. Like RPM, sort -V puts a tilde
+# before the end of a version.
+newest() { printf '%s\n' "$@" | sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/'; }
+
+if [[ $# == 2 ]]; then
+    tag=$2
+    [[ $tag =~ $form ]] || die "the tag '$tag' has neither the form vX.Y.Z nor vX.Y.Z-pre"
+else
+    auth=()
+    [[ -z ${GH_TOKEN-} ]] || auth=(-H "Authorization: Bearer $GH_TOKEN")
+    answer=$(curl -fsSL "${auth[@]}" "https://api.github.com/repos/vtium/$program/releases?per_page=100") ||
+        die "GitHub's API did not list the releases of vtium/$program"
+    listed=$(jq -er 'if type == "array" then [.[] | select(.draft == false) | .tag_name] | join("\n")
+        else error("not a list") end' <<<"$answer") || die "GitHub's API answered with something other than a list of releases"
+    tags=()
+    while read -r tag; do
+        if [[ $tag =~ $form ]]; then
+            tags+=("$tag")
+        elif [[ -n $tag ]]; then
+            echo "bump-release: passing over $tag, which is neither vX.Y.Z nor vX.Y.Z-pre" >&2
+        fi
+    done <<<"$listed"
+    if [[ ${#tags[@]} == 0 ]]; then
+        echo "bump-release: vtium/$program has no release yet" >&2
+        exit 0
+    fi
+    tag=$(newest "${tags[@]}")
+fi
+
+read_suite "$program"
+present=$upstream
+if [[ $trial == no && $(newest "v$present" "$tag") == "v$present" ]]; then
+    echo "$program stays at $present, and $tag is not newer"
+    exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/release"
+download_release "$program" "${tag#v}" "$work/release" || die "cannot download $tag of vtium/$program"
+commit=$(git -C "$work/release/tag.git" rev-parse "refs/tags/$tag^{commit}")
+epoch=$(git -C "$work/release/tag.git" show -s --format=%ct "$commit")
+sums=$(sha256sum <"$work/release/SHA256SUMS")
+cp "$ci/suite.tsv" "$work/suite.tsv"
+export SUITE=$work/suite.tsv
+write_suite "$program" "${tag#v}" 1 "$commit" "$epoch" "${sums%% *}"
+"$ci/verify" "$program" "$work/release"
+cat "$work/suite.tsv" >"$ci/suite.tsv"
+echo "$program moves from $present to ${tag#v}"
