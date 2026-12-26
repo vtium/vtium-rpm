@@ -52,15 +52,25 @@ jobs:
           persist-credentials: false
       - name: Prepare the signer and runtime images
         run: |
-          docker build -t vtium-rpm-fedora:local - <ci/Fedora
+          # A mirror can lack a package that the repository's index names
+          # already, for as long as an update of the distribution spreads.
+          build() {
+            for pause in 60 180 0; do
+              if docker build -t "$1" - <"$2"; then return 0; fi
+              echo "::notice::The image $1 did not build. A mirror may be behind."
+              sleep "$pause"
+            done
+            return 1
+          }
+          build vtium-rpm-fedora:local ci/Fedora
           if [[ $DISTRO == fedora ]]; then
-            docker build -t "$FEDORA_BUILDER" - <ci/Fedora.console
-            docker build -t "$FEDORA_CLIENT" - <ci/Fedora.runtime
+            build "$FEDORA_BUILDER" ci/Fedora.console
+            build "$FEDORA_CLIENT" ci/Fedora.runtime
           else
             docker tag vtium-rpm-fedora:local "$FEDORA_BUILDER"
-            docker build -t vtium-rpm-tumbleweed:local - <ci/Tumbleweed
-            docker build -t "$SUSE_BUILDER" - <ci/Tumbleweed.console
-            docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
+            build vtium-rpm-tumbleweed:local ci/Tumbleweed
+            build "$SUSE_BUILDER" ci/Tumbleweed.console
+            build "$SUSE_CLIENT" ci/Tumbleweed.runtime
           fi
       - name: Read the specs and compile the policy as the distribution does
         run: |
