@@ -77,6 +77,11 @@ grep "^- %{name} [0-9]" %{buildroot}%{_datadir}/licenses/%{name}/crate-notices.t
 %{_mandir}/man1/vtcfg.1*
 %{_datadir}/bash-completion/completions/vtium-config
 %{_datadir}/bash-completion/completions/vtcfg
+%if 0%{?suse_version}
+# No package of openSUSE that vtium-config needs owns these folders.
+%dir %{_datadir}/fish
+%dir %{_datadir}/fish/vendor_completions.d
+%endif
 %{_datadir}/fish/vendor_completions.d/vtium-config.fish
 %{_datadir}/fish/vendor_completions.d/vtcfg.fish
 %{_datadir}/zsh/site-functions/_vtium-config

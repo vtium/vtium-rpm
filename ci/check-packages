@@ -163,14 +163,15 @@ licenses() {
     done </tmp/taken
     checked "the License tag of $package names the licenses of its crates"
 }
-# left WANT...: of the paths with one of our names that came since the start,
-# exactly these are left. The test's own files and the package managers'
-# records do not count.
+# left WANT...: of the folders, and of the files with one of our names, that
+# came since the start, exactly these are left. The test's own files, the
+# package managers' records and the folders that semodule makes for any module
+# do not count.
 ours() {
     find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path /recipe -o -path /repo \
         -o -path /published -o -path /var/cache -o -path /var/log -o -path /var/tmp -o -path /usr/lib/sysimage -o -path "$config" \
         -o -path /var/lib/dnf -o -path /usr/share/terminfo \) \
-        -prune -o \( -name '*vtium*' -o -name 'vtcfg*' -o -name vticlip -o -name vt \) -print | LC_ALL=C sort
+        -prune -o \( -type d ! -path '/var/lib/selinux/*' ! -path '/etc/selinux/*' -o -name '*vtium*' -o -name 'vtcfg*' -o -name vticlip -o -name vt \) -print | LC_ALL=C sort
 }
 left() {
     ours >/tmp/after
