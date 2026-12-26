@@ -2,9 +2,36 @@
 
 **Keep the console RPMs in disposable guests.** Fedora and Tumbleweed build the trial SELinux policy against their own headers. Keep a separate recovery connection available.
 
-This repository builds `vtium-terminfo` for Fedora 44 and openSUSE Tumbleweed. When you use SSH from [vtium](https://github.com/vtium/vtium), the remote machine needs a description of your terminal. This package supplies `xterm-vtium` and its alias `vtium`. Installing it alone leaves the login console unchanged.
+This repository builds the RPM packages of [vtium](https://github.com/vtium/vtium), [vtium-config](https://github.com/vtium/vtium-config) and [vtium-tools](https://github.com/vtium/vtium-tools) for Fedora 44 and openSUSE Tumbleweed. The [packaging plan](https://github.com/vtium/vtium/issues/349) tracks distribution work.
 
-For signed direct downloads, compare the full fingerprint of [the RPM key](ci/release.asc) with the **Fedora and openSUSE** entry in the [official package signing fingerprints](https://packages.vtium.org/#signing-keys). Stop on any mismatch. Follow [the verification and installation guide](delivery.md). There is no subscription URL. The [console trial](CONSOLE.md) uses disposable keys. The [packaging plan](https://github.com/vtium/vtium/issues/349) tracks distribution work.
+For signed direct downloads, compare the full fingerprint of [the RPM key](ci/release.asc) with the **Fedora and openSUSE** entry in the [official package signing fingerprints](https://packages.vtium.org/#signing-keys). Stop on any mismatch. Follow [the verification and installation guide](delivery.md). There is no subscription URL. The [console trial](CONSOLE.md) uses disposable keys.
+
+## The packages
+
+Each program has a spec of its own, because the three are released at different times.
+
+| Package | Spec | What it holds |
+| --- | --- | --- |
+| `vtium` | [vtium.spec](vtium.spec) | The console, its font and image helpers, its services, its fonts and the SELinux module |
+| `vtium-terminfo` | vtium.spec | The terminal description `xterm-vtium` and its alias `vtium`. Install it alone on a machine that you reach over SSH from vtium. |
+| `vtium-config` | [vtium-config.spec](vtium-config.spec) | The configuration editor, `vtium-config` and `vtcfg` |
+| `vtium-tools` | [vtium-tools.spec](vtium-tools.spec) | A markdown reader, an ANSI art viewer and a clipboard tool, with the names `vtium-tools`, `vtium-clipboard` and `vticlip` |
+| `vtium-tools-vt` | vtium-tools.spec | The short command `vt` |
+
+The names below work once a repository holds the packages. `dnf install vtium` and `zypper install vtium` bring all five. `vtium` needs only `vtium-terminfo` and recommends the others, so you can leave them out and write `/etc/vtium/vtium.conf` by hand:
+
+```sh
+dnf --setopt=install_weak_deps=False install vtium
+zypper install --no-recommends vtium
+```
+
+- **On openSUSE, an upgrade asks for the recommended packages again.** To keep them away, run `zypper addlock vtium-config vtium-tools`.
+- Some small openSUSE images carry the package `zypp-no-recommends`, which turns recommended packages off. Add `--recommends` there to get all five.
+- When another package on the machine holds `/usr/bin/vt`, or arrives in the same step, `vtium-tools-vt` stays out and everything else is installed. `vtium-tools-vt` conflicts with such a package, so remove `vtium-tools-vt` before you install another `vt`. Neither Fedora 44 nor Tumbleweed has one today. To put the command into `vtium-tools` again, change the line `%bcond_without vt_package` in vtium-tools.spec.
+
+### From Alpha 18 to Alpha 19
+
+Up to Alpha 18, the package `vtium` held `vtium-config`, `vtcfg`, `vtium-clipboard` and `vticlip`. Remove `vtium` and `vtium-terminfo`, then install `vtium` again. Your `vtium.conf` and `batch.conf` in `/etc/vtium` stay. RPM keeps a file of the package that you edited, such as a font set, with `.rpmsave` after its name.
 
 ## Distribution differences
 
@@ -14,47 +41,39 @@ For signed direct downloads, compare the full fingerprint of [the RPM key](ci/re
 | Fedora 45 | The [compatibility trial](CONSOLE.md#fedora-45-compatibility-check) uses the Fedora 44 RPMs. The stock image assigns the consoles to kmscon. |
 | openSUSE Tumbleweed | The [enforcing guest](CONSOLE.md#tumbleweed-login-under-selinux) exercises login, display handoff, upgrade and recovery on a pinned snapshot. |
 
-## Verify the release inputs
+## What the packages are built from
 
-Use Bash, Git with SSH signing support, GNU coreutils, Docker on Linux, and a GitHub CLI that supports `gh attestation verify`. Start in this repository with a trusted copy of the recipe. Check the signing key in [ci/allowed_signers](ci/allowed_signers) against the maintainer's key through a separate trusted channel.
+[ci/suite.tsv](ci/suite.tsv) has one row for each program: the version, the package revision, the commit, its time, and the SHA-256 of the release's `SHA256SUMS`, which lists every file. The font sources are in [ci/fonts.tsv](ci/fonts.tsv).
 
-```sh
-work=$(mktemp -d)
-tag=v0.1.0-alpha.18
-src=vtium-0.1.0-alpha.18.tar.gz
-git clone --branch "$tag" --depth 1 https://github.com/vtium/vtium.git "$work/vtium"
-gh release download "$tag" -R vtium/vtium -p SHA256SUMS -p "$src" -D "$work"
-ci/verify "$work/vtium" "$work"
-```
-
-Stop if verification fails. The check ties the signed tag, commit, release workflow, checksum list and source archive together. The [spec](vtium-terminfo.spec) calls the upstream `make install-terminfo` target, which needs neither Rust nor vendored crates.
-
-## Build and test locally
-
-The first step downloads two base images by digest and installs the build tools from each distribution. The versions of those tools follow the distribution mirrors. Use a new output directory for every run.
+One command moves a program to its newest release, or to the tag that you name:
 
 ```sh
-export FEDORA_BUILDER=vtium-rpm-fedora:local
-export SUSE_BUILDER=vtium-rpm-tumbleweed:local
-docker pull "$(awk '/^FROM / {print $2}' ci/Fedora)"
-docker pull "$(awk '/^FROM / {print $2}' ci/Tumbleweed)"
-docker build -t "$FEDORA_BUILDER" - <ci/Fedora
-docker build -t "$SUSE_BUILDER" - <ci/Tumbleweed
-ci/rehearse fedora "$work/$src" "$work/fedora"
-ci/rehearse tumbleweed "$work/$src" "$work/tumbleweed"
+ci/bump-release vtium
+ci/bump-release vtium-config
+ci/bump-release vtium-tools v0.1.0-alpha.19
 ```
 
-Each run disables networking for the following steps.
+It downloads the release and changes the row only after [ci/verify](ci/verify) passes. The check ties the maintainer's signature, the name inside the tag, the commit, the release workflow, the checksum list and the files together. Compare the key in [ci/allowed_signers](ci/allowed_signers) with the maintainer's key through a separate trusted channel. When only the packaging changes, raise the revision in the row by hand.
 
-1. [Build](ci/build) as an ordinary user. Verify the source digest again before unpacking. Compile both names with tic, read each with infocmp, and check the entries, licenses and file list.
-2. [Sign](ci/sign-test) a copy in a separate container. Generate a disposable key, sign the RPM, build the repository index and sign `repodata/repomd.xml`. The secret key disappears with the container.
-3. [Exercise the client](ci/check-client) in fresh containers. Require the client to reject a modified index and an unsigned package in a correctly signed index. Check that rpmkeys refuses a damaged package. Install by name, verify the installed files and remove the package.
+You need Bash, curl, jq, Git with SSH signing support, and a GitHub CLI that is logged in and supports `gh attestation verify`.
 
-Each target directory has an `unsigned/` build, a signed `repository/` and a deliberately invalid `negative/` test fixture. Signing changes the RPM digest. Check the signed copy with `(cd "$work/fedora/repository" && sha256sum -c SHA256SUMS)` or use the corresponding Tumbleweed path. Keep the test key and all three directories out of production.
+### Before a release exists
+
+A version with a plus sign, such as `0.1.0-alpha.19+a1e136b03a8a`, is a local trial of that commit. **ci/suite.tsv names trials of all three programs until Alpha 19 is out.** Trials are for disposable clients, and `ci/check-release` refuses them. This makes the files of a trial and its row:
+
+```sh
+ci/make-trial vtium-config ../vtium-config 0.1.0-alpha.19 "$inputs"
+```
+
+The command needs cargo, and the network for crates that cargo does not have yet. Another version of cargo, tar or zstd can make other bytes from the same commit, and the build refuses those. So make the files again on each machine that builds a trial.
+
+## Tests
+
+`ci/test` runs every test that needs no container, no network and no key. Every pull request runs it. Each pull request also builds the images of both distributions, checks the specs and the SELinux policy in them with [ci/check-recipe](ci/check-recipe), and checks every pinned input that is published. The [console trial](CONSOLE.md) builds the packages offline, installs them with `dnf` and `zypper` on clean clients, and boots them in virtual machines.
 
 ## Try a signed repository on a disposable client
 
-The commands above perform the whole test. To repeat the successful installation manually, mount the matching target's `repository/` at `/srv/vtium` read-only inside a fresh test container. Supply the matching public test key from the signing step as `/etc/pki/rpm-gpg/vtium-test.asc`. Only trust this key inside that disposable container. Importing a key into the RPM database affects other repositories on that machine.
+[The rehearsal](CONSOLE.md#build-and-install) performs the whole test. To repeat an installation by hand, mount `trial/repository/` of the matching target at `/srv/vtium` read-only inside a fresh test container. Supply `test.asc` from the same folder as `/etc/pki/rpm-gpg/vtium-test.asc`. Only trust this key inside that disposable container. Importing a key into the RPM database affects other repositories on that machine.
 
 As root inside the container, import the key with `rpmkeys --import /etc/pki/rpm-gpg/vtium-test.asc`. Save the following file as `/etc/yum.repos.d/vtium.repo` on Fedora or `/etc/zypp/repos.d/vtium.repo` on openSUSE.
 
@@ -71,13 +90,13 @@ gpgkey=file:///etc/pki/rpm-gpg/vtium-test.asc
 
 | Client | Install | Remove |
 |---|---|---|
-| [Fedora DNF](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html) | `dnf --repo=vtium install vtium-terminfo` | `dnf --repo=vtium remove vtium-terminfo` |
-| [openSUSE zypper](https://manpages.opensuse.org/Tumbleweed/libzypp/zypp.conf.5.en.html) | `zypper install --repo vtium vtium-terminfo` | `zypper --no-refresh remove vtium-terminfo` |
+| [Fedora DNF](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html) | `dnf install vtium` | `dnf remove vtium` |
+| [openSUSE zypper](https://manpages.opensuse.org/Tumbleweed/libzypp/zypp.conf.5.en.html) | `zypper install --recommends vtium` | `zypper remove --clean-deps vtium` |
 
-Before accepting a key prompt, compare its full fingerprint with the signing step's public key. Run `rpm -V vtium-terminfo` after installation. A successful verification prints nothing.
+Before accepting a key prompt, compare its full fingerprint with the signing step's public key. Run `rpm -V vtium` after installation. A successful verification prints nothing. Remove the packages from the running system, because only there can vtium give its virtual terminals back. [Remove the trial from a guest](selinux/README.md#remove-the-trial-from-a-guest) says when a removal is refused, and what to do then.
 
 ## Before publication
 
-Pin the build tools and repository snapshots. Build the console for each target and verify its dependencies, PAM integration and service lifecycle in that distribution's VM. Rehearse an upgrade that leaves the current shell alive and restores the saved configuration on reboot. Select production signing, key rotation, and hosting separately. Sign only approved inputs, test the final signed bytes, and publish those exact bytes with their digests and provenance.
+Pin the build tools and repository snapshots. Select key rotation and hosting separately. Sign only approved inputs, test the final signed bytes, and publish those exact bytes with their digests and provenance.
 
-The packaging files use the [MIT license](LICENSE). The installed package includes upstream LICENSE and COPYING.
+The packaging files use the [MIT license](LICENSE). Each installed package includes the license files of its program and `crate-notices.txt`, the copyright notices of the crates that its programs link. Its License tag names every license in that file.

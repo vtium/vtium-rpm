@@ -1,0 +1,85 @@
+#!/bin/bash
+# Download what the packages are built from, and check it.
+#
+#   ci/fetch-inputs [--released] INPUTS
+#
+# For each program in ci/suite.tsv, the release's tag and files go to
+# INPUTS/PROGRAM, and ci/verify checks them. The font sources of ci/fonts.tsv
+# go to INPUTS/fonts, and the packages of Alpha 18 that ci/published.sha256
+# lists go to INPUTS/published. A program whose row names a trial has no release:
+# ci/make-trial makes its files, and must have run first. With --released, such
+# a program is passed over. Pull requests use that, to check all that exists.
+#
+# The script goes through everything, and its last line names what failed. A
+# download gets its name in INPUTS once it is complete and checked, so another
+# run goes on where this one stopped.
+#
+# Needs curl, git, ssh-keygen and a gh that is logged in.
+set -euo pipefail
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
+released=no
+if [[ ${1-} == --released ]]; then
+    released=yes
+    shift
+fi
+[[ $# == 1 ]] || { echo 'usage: ci/fetch-inputs [--released] INPUTS' >&2; exit 2; }
+mkdir -p "$1"/{fonts,published}
+inputs=$(realpath "$1")
+work=$(mktemp -d "$inputs/.fetch.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+failed=()
+
+fetch_program() {
+    read_suite "$1" || return 1
+    if [[ $trial == yes ]]; then
+        [[ ! -f $inputs/$1/SHA256SUMS ]] || return 0
+        if [[ $released == yes ]]; then
+            echo "$1 $upstream is a trial, with no release to check"
+            return
+        fi
+        echo "ci/suite.tsv names a trial of $1, $upstream. Make its files with ci/make-trial first." >&2
+        return 1
+    fi
+    if [[ -d $inputs/$1 ]]; then
+        "$ci/verify" "$1" "$inputs/$1"
+        return
+    fi
+    mkdir "$work/$1" || return 1
+    download_release "$1" "$upstream" "$work/$1" || return 1
+    "$ci/verify" "$1" "$work/$1" || return 1
+    mv -T "$work/$1" "$inputs/$1"
+}
+# fetch_file FOLDER NAME SHA256 URL
+fetch_file() {
+    local file=$inputs/$1/$2
+    if [[ -f $file ]]; then
+        echo "$3  $file" | sha256sum --strict -c - && return
+        echo "$file is another file than the pinned one. Delete it, and run this again." >&2
+        return 1
+    fi
+    download "$4" "$work/$2" || return 1
+    echo "$3  $work/$2" | sha256sum --strict -c - || return 1
+    mv "$work/$2" "$file"
+}
+
+for program in "${programs[@]}"; do
+    fetch_program "$program" || failed+=("$program")
+done
+while IFS=$'\t' read -r name digest url; do
+    fetch_file fonts "$name" "$digest" "$url" || failed+=("$name")
+done <"$ci/fonts.tsv"
+while read -r digest name; do
+    case $name in
+        *.fc44.*) tag=fedora-44-x86_64-v0.1.0-alpha.18-1 ;;
+        *.tw.*) tag=tumbleweed-x86_64-v0.1.0-alpha.18-1 ;;
+        *) exit 1 ;;
+    esac
+    fetch_file published "$name" "$digest" "https://github.com/vtium/vtium-rpm/releases/download/$tag/$name" || failed+=("$name")
+done <"$ci/published.sha256"
+if [[ ${#failed[@]} -gt 0 ]]; then
+    echo "fetch-inputs: failed: ${failed[*]}" >&2
+    exit 1
+fi
+echo 'fetch-inputs: everything is there'

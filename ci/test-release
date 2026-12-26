@@ -1,0 +1,281 @@
+#!/bin/bash
+# Test ci/bump-release, ci/verify and ci/fetch-inputs on releases that this
+# script makes: local repositories with signed tags, and small files. curl and
+# gh are stand-ins. It uses no network, and changes nothing here.
+#
+# Every case runs, whatever the one before it did. The last line says how many
+# failed. Needs bash, git, jq and ssh-keygen.
+# shellcheck disable=SC2016 # bad expands the commands that it is given
+set -euo pipefail
+here=$(dirname "$(realpath "$0")")
+tmp=$(mktemp -d)
+cd "$tmp"
+trap 'rm -rf -- "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1 FIXTURE=$tmp/web GIT_TERMINAL_PROMPT=0
+export GIT_AUTHOR_DATE='1800000000 +0000' GIT_COMMITTER_DATE='1800000000 +0000'
+git config --global user.name test
+git config --global user.email test@example.org
+git config --global init.defaultBranch main
+git config --global advice.detachedHead false
+git config --global gpg.format ssh
+git config --global user.signingkey "$tmp/key"
+git config --global "url.file://$tmp/git/.insteadOf" https://github.com/vtium/
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/other-key"
+
+# curl serves $FIXTURE/HOST/PATH, and fails for any other address. The transfer
+# of the address that ends with what $FIXTURE/breaks-off holds breaks off.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/curl" <<'CURL'
+#!/bin/bash
+out=/dev/stdout
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        https://*) url=${1#https://} ;;
+        -o) out=$2; shift ;;
+    esac
+    shift
+done
+[[ -f $FIXTURE/$url ]] || exit 22
+if [[ $url == *"$(cat "$FIXTURE/breaks-off" 2>/dev/null || echo /)" ]]; then
+    head -c 3 "$FIXTURE/$url" >"$out"
+    exit 18
+fi
+cat "$FIXTURE/$url" >"$out"
+CURL
+# gh knows the one form of the question that names everything about the file.
+# $FIXTURE/unattested names a file without an attestation.
+cat >"$tmp/bin/gh" <<'GH'
+#!/bin/bash
+[[ "$1 $2" == 'attestation verify' ]] || exit 2
+file=$3 repo= workflow= ref= commit= hosted=
+shift 3
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --repo) repo=$2; shift ;;
+        --signer-workflow) workflow=$2; shift ;;
+        --source-ref) ref=$2; shift ;;
+        --source-digest) commit=$2; shift ;;
+        --deny-self-hosted-runners) hosted=denied ;;
+        *) exit 2 ;;
+    esac
+    shift
+done
+[[ $file != "$(cat "$FIXTURE/unattested" 2>/dev/null)" ]] || exit 1
+[[ $hosted == denied && $workflow == "$repo/.github/workflows/release-vendor.yml" &&
+    $(git -C "$FIXTURE/../git/${repo#vtium/}.git" rev-parse "$ref^{commit}") == "$commit" ]]
+GH
+chmod +x "$tmp/bin/curl" "$tmp/bin/gh"
+export PATH=$tmp/bin:$PATH
+
+count=0
+failures=()
+result() {
+    count=$((count + 1))
+    if [[ $1 == ok ]]; then
+        echo "ok   $2"
+    else
+        echo "FAIL $2: $3"
+        sed 's/^/     /' "$tmp/log"
+        failures+=("$2")
+    fi
+}
+# passes NAME PATTERN COMMAND...: it succeeds and says PATTERN.
+passes() {
+    local name=$1 pattern=$2 status=0
+    shift 2
+    "$@" >"$tmp/log" 2>&1 || status=$?
+    if [[ $status != 0 ]]; then result bad "$name" "it ended with $status"
+    elif ! grep -qF -- "$pattern" "$tmp/log"; then result bad "$name" "it did not say '$pattern'"
+    else result ok "$name"; fi
+}
+# fails NAME PATTERN COMMAND...: it fails, says why, and leaves ci/suite.tsv.
+fails() {
+    local name=$1 pattern=$2 status=0 before
+    before=$(cat "$ci/suite.tsv")
+    shift 2
+    "$@" >"$tmp/log" 2>&1 || status=$?
+    if [[ $status == 0 ]]; then result bad "$name" 'it succeeded'
+    elif ! grep -qF -- "$pattern" "$tmp/log"; then result bad "$name" "it did not say '$pattern'"
+    elif [[ $(cat "$ci/suite.tsv") != "$before" ]]; then result bad "$name" 'ci/suite.tsv changed'
+    else result ok "$name"; fi
+}
+is() { if [[ $2 == "$3" ]]; then result ok "$1"; else echo "$3" >"$tmp/log"; result bad "$1" "expected '$2', got:"; fi; }
+
+# A checkout of this repository that trusts the test's key.
+ci=$tmp/checkout/ci
+fresh() {
+    rm -rf -- "$tmp/checkout" "$tmp/web" "$tmp/git"
+    mkdir -p "$ci" "$tmp/web/api.github.com/repos/vtium" "$tmp/git"
+    cp "$here"/{suite.sh,verify,bump-release,fetch-inputs} "$ci/"
+    : >"$ci/fonts.tsv"
+    : >"$ci/published.sha256"
+    echo "test@example.org namespaces=\"git\" $(cut -d' ' -f1,2 "$tmp/key.pub")" >"$ci/allowed_signers"
+    local zeros=0000000000000000000000000000000000000000
+    printf '%s\t0.1.0-alpha.19+000000000000\t1\t%s\t1\t%s\n' vtium "$zeros" "$zeros${zeros:0:24}" \
+        vtium-config "$zeros" "$zeros${zeros:0:24}" vtium-tools "$zeros" "$zeros${zeros:0:24}" >"$ci/suite.tsv"
+}
+# release PROGRAM VERSION: a release as the workflow makes it.
+release() {
+    local program=$1 v=$2 repo=$tmp/git/$1.git web=$tmp/web/github.com/vtium/$1/releases/download/v$2 file
+    [[ -d $repo ]] || git init -q --bare "$repo"
+    git -C "$repo" update-ref refs/heads/main "$(git -C "$repo" commit-tree -m "$v" \
+        "$(git -C "$repo" hash-object -w -t tree /dev/null)")"
+    git -C "$repo" tag -s -m "$v" "v$v" main
+    mkdir -p "$web"
+    for file in .tar.gz -vendor.tar.zst -dependencies.tsv -vendor.tar.zst.sha256; do
+        echo "$program $v $file" >"$web/$program-$v$file"
+    done
+    (cd "$web"; sha256sum -- "$program"-* >SHA256SUMS)
+}
+# api PROGRAM VERSION[:draft]...: what GitHub's API lists.
+api() {
+    local program=$1 v
+    shift
+    for v; do
+        jq -n --arg tag "v${v%:draft}" --argjson draft "$([[ $v == *:draft ]] && echo true || echo false)" \
+            '{tag_name: $tag, $draft}'
+    done | jq -s . >"$tmp/web/api.github.com/repos/vtium/$program/releases?per_page=100"
+}
+listing() { mkdir -p "$tmp/web/api.github.com/repos/vtium/$1"; }
+row() { awk -F '\t' -v n="$1" '$1 == n' "$ci/suite.tsv"; }
+
+for program in vtium vtium-config vtium-tools; do
+    fresh
+    listing "$program"
+    release "$program" 0.1.0-alpha.19
+    api "$program" 0.1.0-alpha.19
+    others=$(grep -vP "^$program\t" "$ci/suite.tsv")
+    passes "$program: the first release takes the place of a trial" "to 0.1.0-alpha.19" "$ci/bump-release" "$program"
+    web=$tmp/web/github.com/vtium/$program/releases/download/v0.1.0-alpha.19
+    is "$program: the row" "$program"$'\t0.1.0-alpha.19\t1\t'"$(git -C "$tmp/git/$program.git" rev-parse main)"$'\t1800000000\t'"$(sha256sum <"$web/SHA256SUMS" | cut -c1-64)" "$(row "$program")"
+    is "$program: the other rows stay" "$others" "$(grep -vP "^$program\t" "$ci/suite.tsv")"
+    before=$(cat "$ci/suite.tsv")
+    passes "$program: the same release again" 'is not newer' "$ci/bump-release" "$program"
+    is "$program: nothing changes" "$before" "$(cat "$ci/suite.tsv")"
+
+    # Alpha 20's address holds the signed tag of Alpha 19.
+    release "$program" 0.1.0-alpha.20
+    git -C "$tmp/git/$program.git" update-ref refs/tags/v0.1.0-alpha.20 \
+        "$(git -C "$tmp/git/$program.git" rev-parse refs/tags/v0.1.0-alpha.19)"
+    fails "$program: the signed tag of another name" 'holds the signed tag of another name' \
+        "$ci/bump-release" "$program" v0.1.0-alpha.20
+done
+
+fresh
+for program in vtium vtium-config vtium-tools; do listing "$program"; done
+sed -i 's/alpha\.19+/alpha.10+/' "$ci/suite.tsv"
+for v in 0.1.0-alpha.9 0.1.0-alpha.10 0.1.0-alpha.11 0.1.0; do release vtium "$v"; done
+api vtium 0.1.0-alpha.9 0.1.0-alpha.10 0.1.0-alpha.11:draft nightly
+before=$(cat "$ci/suite.tsv")
+passes 'a trial stays when the release is older' 'is not newer' "$ci/bump-release" vtium v0.1.0-alpha.9
+is 'nothing changes then' "$before" "$(cat "$ci/suite.tsv")"
+passes 'the newest release, with no draft' 'to 0.1.0-alpha.10' "$ci/bump-release" vtium
+passes 'a tag of another form is passed over' 'passing over vnightly' "$ci/bump-release" vtium
+passes 'an older release is not taken' 'is not newer' "$ci/bump-release" vtium v0.1.0-alpha.9
+sed -i 's/^\(vtium\t[^\t]*\)\t1\t/\1\t3\t/' "$ci/suite.tsv"
+api vtium 0.1.0-alpha.10 0.1.0
+passes 'a release is newer than its alphas' 'from 0.1.0-alpha.10 to 0.1.0' "$ci/bump-release" vtium
+is 'the revision starts again at 1' 1 "$(row vtium | cut -f3)"
+api vtium-config
+before=$(cat "$ci/suite.tsv")
+passes 'a program without a release' 'has no release yet' "$ci/bump-release" vtium-config
+is 'nothing changes without a release' "$before" "$(cat "$ci/suite.tsv")"
+echo '{"message":"rate limit"}' >"$tmp/web/api.github.com/repos/vtium/vtium-tools/releases?per_page=100"
+fails 'an answer that is no list' 'other than a list' "$ci/bump-release" vtium-tools
+fails 'a tag of another form' 'has neither the form' "$ci/bump-release" vtium main
+fails 'an unknown program' 'usage' "$ci/bump-release" vtium-qt
+
+# One defect at a time in a release.
+v=0.1.0-alpha.19
+program=vtium-config
+bad() { # NAME PATTERN COMMAND...: the command breaks the release
+    local name=$1 pattern=$2
+    shift 2
+    fresh
+    release "$program" "$v"
+    repo=$tmp/git/$program.git
+    web=$tmp/web/github.com/vtium/$program/releases/download/v$v
+    "$@"
+    fails "$name" "$pattern" "$ci/bump-release" "$program" "v$v"
+}
+bad 'a tag by another key' "the maintainer's key did not sign" \
+    eval 'git -C "$repo" -c user.signingkey="$tmp/other-key" tag -f -s -m x "v$v" main >/dev/null'
+bad 'a tag without a signature' "the maintainer's key did not sign" eval 'git -C "$repo" tag -f -a -m x "v$v" main >/dev/null'
+bad 'a lightweight tag' 'is not an annotated tag' eval 'git -C "$repo" tag -f "v$v" main >/dev/null'
+for file in .tar.gz -vendor.tar.zst -dependencies.tsv; do
+    bad "a changed $file" 'is not the one that SHA256SUMS lists' eval 'echo x >>"$web/$program-$v$file"'
+    bad "no $file" 'cannot download' eval 'rm "$web/$program-$v$file"'
+    bad "no attestation of $file" 'has no attestation' eval 'echo "$program-$v$file" >"$FIXTURE/unattested"'
+done
+bad 'no attestation of SHA256SUMS' 'has no attestation' eval 'echo SHA256SUMS >"$FIXTURE/unattested"'
+bad 'no tag' 'cannot download' eval 'git -C "$repo" tag -d "v$v" >/dev/null'
+
+# What ci/suite.tsv says and what the release holds, one field at a time.
+fresh
+for program in vtium vtium-config vtium-tools; do
+    release "$program" "$v"
+    "$ci/bump-release" "$program" "v$v" >/dev/null 2>&1
+done
+passes 'fetch-inputs takes the three releases' "vtium-tools $v is the release" "$ci/fetch-inputs" "$tmp/checkout/inputs"
+passes 'fetch-inputs checks them again' "vtium-tools $v is the release" "$ci/fetch-inputs" "$tmp/checkout/inputs"
+cp "$ci/suite.tsv" "$tmp/good.tsv"
+field() { awk -F '\t' -v OFS='\t' -v f="$1" -v v="$2" '$1 == "vtium" { $f = v } { print }' "$tmp/good.tsv" >"$ci/suite.tsv"; }
+field 4 1111111111111111111111111111111111111111
+fails 'another commit in the row' 'is not the commit' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+field 5 1800000001
+fails 'another time in the row' 'has another time' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+field 6 "$(printf '1%.0s' {1..64})"
+fails 'another checksum in the row' 'is another one' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+field 3 0
+fails 'revision 0 in the row' 'is not complete' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+field 2 "$v+123456789abc"
+fails 'a trial that names another commit' 'names another commit' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+field 2 "$v+$(row vtium | cut -f4 | cut -c1-12)"
+fails 'a trial has no release to check' 'is a trial' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+fails 'fetch-inputs asks for the files of a trial' 'Make its files with ci/make-trial' "$ci/fetch-inputs" "$tmp/checkout/empty"
+is 'and fetches the other programs' 'vtium-config vtium-tools' "$(cd "$tmp/checkout/empty"; echo vtium*)"
+passes 'fetch-inputs passes over a trial when asked to' 'is a trial, with no release to check' "$ci/fetch-inputs" --released "$tmp/checkout/released"
+echo vtium-tools-$v.tar.gz >"$FIXTURE/unattested"
+fails 'a damaged release behind a trial' 'failed: vtium vtium-tools' "$ci/fetch-inputs" "$tmp/checkout/damaged"
+is 'the damaged release gets no folder' vtium-config "$(cd "$tmp/checkout/damaged"; echo vtium*)"
+fails 'a damaged release fails the run without trials too' 'failed: vtium-tools' "$ci/fetch-inputs" --released "$tmp/checkout/damaged"
+rm "$FIXTURE/unattested"
+grep -v $'^vtium\t' "$tmp/good.tsv" >"$ci/suite.tsv"
+fails 'no row' 'has 0 rows' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+cat "$tmp/good.tsv" "$tmp/good.tsv" >"$ci/suite.tsv"
+fails 'two rows' 'has 2 rows' "$ci/verify" vtium "$tmp/checkout/inputs/vtium"
+
+# The fonts and the packages of Alpha 18.
+cp "$tmp/good.tsv" "$ci/suite.tsv"
+mkdir -p "$FIXTURE/example.org" "$FIXTURE/github.com/vtium/vtium-rpm/releases/download/fedora-44-x86_64-v0.1.0-alpha.18-1"
+font=$FIXTURE/example.org/font.zip
+echo 'a font' >"$font"
+package=$FIXTURE/github.com/vtium/vtium-rpm/releases/download/fedora-44-x86_64-v0.1.0-alpha.18-1/x.fc44.rpm
+echo 'a package' >"$package"
+printf 'font.zip\t%s\thttps://example.org/font.zip\n' "$(sha256sum <"$font" | cut -c1-64)" >"$ci/fonts.tsv"
+echo "$(sha256sum <"$package" | cut -c1-64)  x.fc44.rpm" >"$ci/published.sha256"
+inputs=$tmp/checkout/more
+for name in font.zip x.fc44.rpm "vtium-config-$v-vendor.tar.zst"; do
+    rm -rf -- "$inputs"
+    echo "$name" >"$FIXTURE/breaks-off"
+    failing=$name
+    [[ $name != vtium-config-* ]] || failing=vtium-config
+    fails "the download of $name breaks off" "failed: $failing" "$ci/fetch-inputs" "$inputs"
+    rm "$FIXTURE/breaks-off"
+    is 'nothing incomplete is left' '' "$(find "$inputs" -name "$failing" -o -name '.fetch*')"
+    passes 'the next run completes it' 'everything is there' "$ci/fetch-inputs" "$inputs"
+done
+echo x >>"$font"
+echo x >>"$package"
+passes 'what is there is not fetched again' 'everything is there' "$ci/fetch-inputs" "$inputs"
+fails 'another font and another package' 'failed: font.zip x.fc44.rpm' "$ci/fetch-inputs" "$tmp/checkout/other"
+is 'neither is kept' '' "$(find "$tmp/checkout/other"/{fonts,published} -type f)"
+echo x >>"$inputs/fonts/font.zip"
+fails 'a font that changed here' 'Delete it, and run this again' "$ci/fetch-inputs" "$inputs"
+
+# The key that this repository trusts is one key, for git alone.
+is 'one key in ci/allowed_signers' 1 "$(grep -c 'namespaces="git" ssh-ed25519 ' "$here/allowed_signers")"
+
+echo "test-release: $((count - ${#failures[@]})) of $count cases passed"
+[[ ${#failures[@]} == 0 ]]

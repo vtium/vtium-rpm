@@ -1,0 +1,86 @@
+#!/bin/bash
+# Read the specs with rpmspec, and check what does not need a build: the names
+# of the packages, their relations and the syntax of their scriptlets.
+#
+#   ci/test-specs [fedora|tumbleweed]
+#
+# On a distribution, name it, and its own macros count. Without a name, this
+# reads the specs the way both distributions do.
+set -euo pipefail
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
+# shellcheck source=ci/relations.sh
+source "$ci/relations.sh"
+[[ $# == 0 || ($# == 1 && ($1 == fedora || $1 == tumbleweed)) ]] || { echo 'usage: ci/test-specs [fedora|tumbleweed]' >&2; exit 2; }
+distros=(fedora tumbleweed)
+[[ $# == 0 ]] || distros=("$1")
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+count=0 failed=0
+# same NAME EXPECTED ACTUAL
+same() {
+    count=$((count + 1))
+    if diff "$2" "$3" >"$tmp/diff"; then echo "ok   $1"; return; fi
+    echo "FAIL $1 (< expected, > found)"
+    sed 's/^/     /' "$tmp/diff"
+    failed=$((failed + 1))
+}
+works() {
+    local name=$1
+    shift
+    count=$((count + 1))
+    if "$@" >"$tmp/log" 2>&1; then echo "ok   $name"; return; fi
+    echo "FAIL $name"
+    sed 's/^/     /' "$tmp/log"
+    failed=$((failed + 1))
+}
+relations=
+for field in "${relation_fields[@]}"; do
+    tag=${field%s}
+    relations+="[%{=NAME}\t$field: %{${tag^^}NEVRS}\n]"
+done
+# Older versions of rpm know fewer kinds of scriptlets.
+mapfile -t scripts < <(rpm --querytags | grep -xE '(PRE|POST)(IN|UN|TRANS|UNTRANS)')
+[[ ${#scripts[@]} -ge 6 ]]
+for distro in "${distros[@]}"; do
+    way=$distro suffix=fc44
+    [[ $# == 0 ]] || way=here
+    [[ $distro == fedora ]] || suffix=tw
+    for program in "${programs[@]}"; do
+        works "$distro: rpmspec reads $program.spec" ask_spec "$program" "$way" -P
+        read_suite "$program"
+        rpm_names "$program" "$version" "$revision.$suffix"
+        printf '%s\n' "${rpms[@]}" | sort >"$tmp/expected"
+        ask_spec "$program" "$way" -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' | sort >"$tmp/names" || true
+        same "$distro: the packages of $program.spec" "$tmp/expected" "$tmp/names"
+        ask_spec "$program" "$way" -q --qf "$relations" >"$tmp/relations" || true
+        for name in "${rpms[@]}"; do
+            package=${name%"-$version-$revision.$suffix".*}
+            written_relations "$package" "$distro" "$version-$revision.$suffix" | sort -u >"$tmp/expected"
+            # rpmbuild adds the name with the architecture itself.
+            awk -F '\t' -v n="$package" '$1 == n { print $2 }' "$tmp/relations" |
+                grep -v "^provides: $package(x86-64) = " | sort -u >"$tmp/found" || true
+            same "$distro: the relations of $package" "$tmp/expected" "$tmp/found"
+            for script in "${scripts[@]}"; do
+                ask_spec "$program" "$way" -q --qf "%{NAME}\n%|$script?{%{$script}}|\n%{NAME} ends\n" |
+                    sed -n "/^$package\$/,/^$package ends\$/p" | sed '1d;$d' >"$tmp/$script"
+                [[ -n $(tr -d '[:space:]' <"$tmp/$script") ]] || continue
+                works "$distro: the syntax of $script of $package" bash -n "$tmp/$script"
+            done
+        done
+    done
+done
+# The switch that puts the command vt into vtium-tools again.
+if [[ $# == 0 ]]; then
+    ask_spec vtium-tools fedora -q --define '_without_vt_package 1' --qf "$relations" |
+        cut -f2 | grep -v '(x86-64)' | sort -u >"$tmp/found" || true
+    {
+        written_relations vtium-tools fedora "$version-$revision.fc44" | grep -v '^recommends: '
+        echo "provides: vtium-tools-vt = $version-$revision.fc44"
+        echo "obsoletes: vtium-tools-vt < $version-$revision.fc44"
+    } | sort -u >"$tmp/expected"
+    same 'the relations of vtium-tools with the command vt in it' "$tmp/expected" "$tmp/found"
+fi
+echo "test-specs: $((count - failed)) of $count cases passed"
+[[ $failed == 0 ]]

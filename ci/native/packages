@@ -43,18 +43,16 @@ check_label() {
     matchpathcon -V "$1"
 }
 
+# The commands of vtium-config and vtium-tools have no domain of their own.
+# They run in the domain of whoever starts them, as every plain command does.
 check_policy() {
     check_label /usr/libexec/vtium/vtium vtium_exec_t
     cmp /usr/bin/vtium /usr/libexec/vtium/vtium
     [[ ! /usr/bin/vtium -ef /usr/libexec/vtium/vtium ]]
     check_label /usr/bin/vtium-font-helper vtium_worker_exec_t
-    # The published package gives both helpers one label, so the upgrade
-    # has to change this one.
-    if [[ $1 == "$(cat candidate)" ]]; then
-        check_label /usr/bin/vtium-image vtium_image_exec_t
-    else
-        check_label /usr/bin/vtium-image vtium_worker_exec_t
-    fi
+    check_label /usr/bin/vtium-image vtium_image_exec_t
+    if rpm -q vtium-config; then check_label /usr/bin/vtium-config bin_t; fi
+    if rpm -q vtium-tools; then check_label /usr/bin/vtium-tools bin_t; fi
     for unit in /usr/lib/systemd/system/vtium*.service; do
         case "$unit" in
             */vtium@.service) check_label "$unit" vtium_direct_unit_t ;;
@@ -74,11 +72,12 @@ install_pair() {
     rpm -Uv /run/a18/*.rpm
 }
 expect_pair() {
-    check_policy "$1"
-    local pkg
-    for pkg in vtium vtium-terminfo; do
-        test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$pkg")" = "$1"
-    done
+    check_policy
+    local pkg version
+    while read -r pkg version; do
+        test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$pkg")" = "$version"
+        echo "installed: $pkg $version"
+    done <"$1"
     for user in vtium vtium-session vtium-image; do id "$user"; done
     infocmp -x xterm-vtium >/dev/null
 }
@@ -87,14 +86,24 @@ remove_pair() {
     # First prove that the RPM refuses to unload a live domain.
     if [[ $(cat guest) == upgrade ]] || systemctl is-active --quiet vtium@tty3.service; then
         systemctl is-active vtium@tty3.service
-        if rpm -e vtium > /run/a18/refused 2>&1; then exit 1; fi
+        # vtium-config depends on vtium, and dnf takes vtium-terminfo along
+        # too. The running sessions still need that one.
+        if rpm -e vtium vtium-config vtium-terminfo > /run/a18/refused 2>&1; then exit 1; fi
         grep -F 'Stop the VTium consoles' /run/a18/refused
+        grep -F 'vtium is still installed' /run/a18/refused
+        rpm -q vtium vtium-terminfo
+        infocmp -x xterm-vtium >/dev/null
         systemctl is-active vtium@tty3.service
     fi
     systemctl stop 'vtium@tty*.service'
     rpm --version
     rpm -q --whatprovides vtium-console --qf '%{NAME}\n' | grep -Fx vtium
-    rpm -ev vtium vtium-terminfo
+    local pkg left=()
+    for pkg in vtium vtium-terminfo vtium-config vtium-tools vtium-tools-vt; do
+        if rpm -q "$pkg"; then left+=("$pkg"); fi
+    done
+    rpm -ev "${left[@]}"
+    if rpm -qa | grep '^vtium'; then exit 1; fi
     test ! -e /usr/libexec/vtium/vtium
     test ! -e /usr/share/selinux/packages/vtium.pp
     test ! -e /usr/bin/vtium
@@ -241,6 +250,11 @@ check_session() {
     check_worker "$broker" vtium
     check_worker "$broker" vtium-session
     if [[ $(cat phase) == login ]]; then
+        # The tester typed vtium-config preview terminus. The font helper
+        # that vtium installs read the font for it.
+        cat /tmp/preview
+        test "$(stat -c %U /tmp/preview)" = tester
+        grep -E '^terminus.*can show [1-9][0-9]* of ' /tmp/preview
         check_images "$shell" "$broker"
         freeze_helper
         check_autovt

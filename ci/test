@@ -1,0 +1,31 @@
+#!/bin/bash
+# Run every test that needs no container, no network and no key. All of them
+# run, whatever the one before did, and the last line says how many failed.
+#
+# Needs git, gpg, jq, rpm with rpmbuild and rpmsign, shellcheck and ssh-keygen.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")/.."
+failed=()
+for tool in git gpg jq rpm rpmbuild rpmdb rpmkeys rpmsign rpmspec shellcheck ssh-keygen; do
+    command -v "$tool" >/dev/null || { echo "ci/test needs $tool" >&2; exit 1; }
+done
+run() {
+    echo "=== $*"
+    if ! "$@"; then failed+=("$1"); fi
+}
+mapfile -t scripts < <(grep -lE '^#!/bin/bash$' ci/* ci/native/* 2>/dev/null)
+run shellcheck -x "${scripts[@]}" ci/suite.sh ci/relations.sh
+run bash -n ci/native/packages
+run bash -n ci/native/images
+run ci/test-specs
+run ci/test-policy-removal spec
+run ci/native/test-check-denials
+run ci/test-guards
+run ci/test-artifact
+run ci/test-release
+run ci/test-check-release
+if [[ ${#failed[@]} -gt 0 ]]; then
+    echo "ci/test: failed: ${failed[*]}" >&2
+    exit 1
+fi
+echo 'ci/test: every test passed'

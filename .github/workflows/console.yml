@@ -1,17 +1,39 @@
 name: RPM console trial
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    branches: ['review/rpm-*']
+    branches: [main, 'review/rpm-*']
 
 permissions:
   contents: read
-  attestations: read
 
 jobs:
-  console:
+  test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install what the tests use
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y git gnupg jq openssh-client rpm shellcheck
+      - run: ci/test
+
+  console:
+    # Every run builds the images, reads the specs and compiles the policy with
+    # the tools of the distribution, and checks each input that is published.
+    # Only a run by hand or on a review branch builds the packages. It needs a
+    # release of all three programs, and stops while a row of ci/suite.tsv
+    # names a local trial.
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
@@ -22,51 +44,62 @@ jobs:
       SUSE_BUILDER: vtium-console-tumbleweed:local
       SUSE_CLIENT: vtium-client-tumbleweed:local
       DISTRO: ${{ matrix.distribution }}
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/review/rpm-') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: Fetch the signed release and pinned inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git clone --depth 1 --branch v0.1.0-alpha.18 https://github.com/vtium/vtium.git "$RUNNER_TEMP/vtium"
-          mkdir "$RUNNER_TEMP/inputs"
-          git -C "$RUNNER_TEMP/vtium" fetch --depth 1 origin tag v0.1.0-alpha.17
-          gh release download v0.1.0-alpha.17 --repo vtium/vtium -p SHA256SUMS -O "$RUNNER_TEMP/inputs/SHA256SUMS.17"
-          gh release download v0.1.0-alpha.18 --repo vtium/vtium -p SHA256SUMS -D "$RUNNER_TEMP/inputs"
-          while IFS=$'\t' read -r name digest url; do
-            file="$RUNNER_TEMP/inputs/$name"
-            curl --retry 3 --proto '=https' -fLsS "$url" -o "$file"
-            printf '%s  %s\n' "$digest" "$file" | sha256sum --strict -c -
-          done <ci/inputs.tsv
       - name: Prepare the signer and runtime images
         run: |
-          docker build -t vtium-rpm-fedora:local - <ci/Fedora
+          # A mirror can lack a package that the repository's index names
+          # already, for as long as an update of the distribution spreads.
+          build() {
+            for pause in 60 180 0; do
+              if docker build -t "$1" - <"$2"; then return 0; fi
+              echo "::notice::The image $1 did not build. A mirror may be behind."
+              sleep "$pause"
+            done
+            return 1
+          }
+          build vtium-rpm-fedora:local ci/Fedora
           if [[ $DISTRO == fedora ]]; then
-            docker build -t "$FEDORA_BUILDER" - <ci/Fedora.console
-            docker build -t "$FEDORA_CLIENT" - <ci/Fedora.runtime
+            build "$FEDORA_BUILDER" ci/Fedora.console
+            build "$FEDORA_CLIENT" ci/Fedora.runtime
           else
             docker tag vtium-rpm-fedora:local "$FEDORA_BUILDER"
-            docker build -t vtium-rpm-tumbleweed:local - <ci/Tumbleweed
-            docker build -t "$SUSE_BUILDER" - <ci/Tumbleweed.console
-            docker build -t "$SUSE_CLIENT" - <ci/Tumbleweed.runtime
+            build vtium-rpm-tumbleweed:local ci/Tumbleweed
+            build "$SUSE_BUILDER" ci/Tumbleweed.console
+            build "$SUSE_CLIENT" ci/Tumbleweed.runtime
           fi
-      - name: Verify inputs and run the offline build and client trial
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Read the specs and compile the policy as the distribution does
         run: |
-          ci/rehearse-console "$DISTRO" "$RUNNER_TEMP/vtium" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"
+          builder=$FEDORA_BUILDER
+          if [[ $DISTRO == tumbleweed ]]; then builder=$SUSE_BUILDER; fi
+          docker run --rm --network none -v "$PWD:/recipe:ro" "$builder" /recipe/ci/check-recipe "$DISTRO"
+      - name: Fetch the signed releases and the pinned inputs
+        run: |
+          if [[ $BUILD == true ]]; then
+            ci/fetch-inputs "$RUNNER_TEMP/inputs"
+          else
+            ci/fetch-inputs --released "$RUNNER_TEMP/inputs"
+          fi
+      - name: Verify the inputs, build offline and try the packages on clean clients
+        if: env.BUILD == 'true'
+        run: |
+          ci/rehearse "$DISTRO" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/rpm"
           cat "$RUNNER_TEMP/rpm/images"
-
-      - name: Select the unsigned Alpha 18 pair after the client checks
+      - name: Select each program's unsigned packages after the client checks
+        if: env.BUILD == 'true'
         run: |
-          ci/test-artifact
-          ci/artifact "$DISTRO" "$RUNNER_TEMP/rpm/trial/unsigned" "$RUNNER_TEMP/review"
+          mkdir "$RUNNER_TEMP/review"
+          for program in vtium vtium-config vtium-tools; do
+            ci/artifact "$program" "$DISTRO" "$RUNNER_TEMP/rpm/trial/unsigned" "$RUNNER_TEMP/review/$program"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.BUILD == 'true'
         with:
-          name: unsigned-review-${{ matrix.distribution }}-alpha18-${{ github.run_attempt }}
+          name: unsigned-review-${{ matrix.distribution }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review/
           if-no-files-found: error
           compression-level: 0

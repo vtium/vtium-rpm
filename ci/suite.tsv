@@ -1,0 +1,4 @@
+# program	upstream version	revision	commit	time of the commit	SHA-256 of SHA256SUMS (see ci/suite.sh)
+vtium	0.1.0-alpha.19+a1e136b03a8a	1	a1e136b03a8ac0532aa44c9f98fad3ed94360597	1798247238	d3687ad0e5233baae13699505a4d824cfffd0fdf44bb02a30f37bad5106e8df3
+vtium-config	0.1.0-alpha.19+4e44ed23ae14	1	4e44ed23ae142c143411bc73a6c39da77e6304fc	1798247779	4f38c05160eaeb9ccf3fc7956522a4481b78ff6cc088186e351bfa5e58a4b4f4
+vtium-tools	0.1.0-alpha.19+e9ccf55fcace	1	e9ccf55fcace412a411ec326c97c88485c698618	1798236359	c9f971d96448785d23b923122bed9b4adb58db67d71b48ca15a84e12a5e27812

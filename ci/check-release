@@ -1,33 +1,60 @@
 #!/bin/bash
-# Run at the signed recipe commit with the four release files in one directory.
+# Check a signed download, at the recipe commit that its tag signs.
+#
+#   ci/check-release TAG DIRECTORY
+#
+# TAG names the program, the distribution and the version, such as
+# fedora-44-x86_64-v0.1.0-alpha.19-1 for vtium and
+# fedora-44-x86_64-vtium-config-v0.1.0-alpha.19-1 for vtium-config. DIRECTORY
+# holds the packages of that program, delivery.json and SHA256SUMS, and
+# nothing else. ci/suite.tsv has to name the same release.
 set -euo pipefail
 export LC_ALL=C
-[[ $# == 2 ]] || exit 2
-case "$1" in
-    fedora-44-x86_64-v0.1.0-alpha.18-1) dist=fc44 ;;
-    tumbleweed-x86_64-v0.1.0-alpha.18-1) dist=tw ;;
-    *) exit 2 ;;
-esac
+die() { echo "check-release: $*" >&2; exit 1; }
+[[ $# == 2 ]] || { echo 'usage: ci/check-release TAG DIRECTORY' >&2; exit 2; }
+ci=$(dirname "$(realpath "$0")")
+# shellcheck source=ci/suite.sh
+source "$ci/suite.sh"
+found=
+for program in "${programs[@]}"; do
+    for distro in fedora tumbleweed; do
+        read_target "$program" "$distro"
+        if [[ $tag == "$1" ]]; then
+            found=yes
+            break 2
+        fi
+    done
+done
+[[ $found == yes ]] || die "ci/suite.tsv names no release that is called $1"
+[[ $trial == no ]] || die "$1 is a trial, which nobody publishes"
 ref=refs/tags/$1
-test "$(git rev-parse "$ref^{commit}")" = "$(git rev-parse HEAD)"
-git -c gpg.ssh.allowedSignersFile="$PWD/ci/allowed_signers" -c gpg.minTrustLevel=fully verify-tag "$ref"
-test "$(git for-each-ref --format='%(tag)' "$ref")" = "$1"
+[[ $(git rev-parse "$ref^{commit}") == "$(git rev-parse HEAD)" ]] || die "$1 is not the checked out commit"
+git -c gpg.ssh.allowedSignersFile="$ci/allowed_signers" -c gpg.minTrustLevel=fully verify-tag "$ref" ||
+    die "the maintainer's key did not sign $1"
+[[ $(git for-each-ref --format='%(tag)' "$ref") == "$1" ]] || die "$1 holds the signed tag of another name"
 approval=$(git cat-file tag "$ref" | sed '1,/^$/d; /^-----BEGIN SSH SIGNATURE-----/,$d')
-pub=$PWD/ci/release.asc
+pub=$ci/release.asc
 fingerprint=B379F20FDAE63904BBCA98459488D5B384A02A08
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-test "$(gpg --homedir "$tmp" --batch --with-colons --show-keys "$pub" | awk -F: '$1=="fpr"{print $10}')" = "$fingerprint"
+[[ $(gpg --homedir "$tmp" --batch --with-colons --show-keys "$pub" | awk -F: '$1=="fpr"{print $10}') == "$fingerprint" ]] ||
+    die 'ci/release.asc is another key'
 mkdir "$tmp/db"
 rpmkeys --dbpath "$tmp/db" --import "$pub"
 cd "$2"
-files=("vtium-0.1.0-alpha.18-1.$dist.x86_64.rpm" "vtium-terminfo-0.1.0-alpha.18-1.$dist.noarch.rpm")
-[[ $(find . -mindepth 1 -maxdepth 1 -printf x) == xxxx ]]
-for f in "${files[@]}" delivery.json SHA256SUMS; do [[ -f $f && ! -L $f ]]; done
-test "$approval" = "$(sha256sum SHA256SUMS)"
-sha256sum "${files[@]}" delivery.json | cmp - SHA256SUMS
-jq -e --arg t "$1" --arg k "$fingerprint" '.tag==$t and .fingerprint==$k' delivery.json >/dev/null
-for f in "${files[@]}"; do
-    rpmkeys --dbpath "$tmp/db" --checksig "$f"
-    rpmkeys --dbpath "$tmp/db" -Kv "$f" | grep -Ei 'RSA/sha(256|512) signature.*84a02a08: OK$'
+[[ $(find . -mindepth 1 -maxdepth 1 | wc -l) == $((${#assets[@]} + 2)) ]] || die "$2 holds other files than the release"
+for f in "${assets[@]}" delivery.json SHA256SUMS; do [[ -f $f && ! -L $f ]] || die "$f is missing"; done
+[[ $approval == "$(sha256sum SHA256SUMS)" ]] || die "$1 signs another SHA256SUMS"
+sha256sum "${assets[@]}" delivery.json | cmp - SHA256SUMS || die 'SHA256SUMS lists other files'
+jq -e --arg t "$1" --arg k "$fingerprint" '.tag==$t and .fingerprint==$k' delivery.json >/dev/null ||
+    die 'delivery.json is of another release'
+for i in "${!assets[@]}"; do
+    f=${assets[i]}
+    # Some versions of rpmkeys accept a package without a signature, so the
+    # second command looks for ours.
+    { rpmkeys --dbpath "$tmp/db" --checksig "$f" && rpmkeys --dbpath "$tmp/db" -Kv "$f" |
+        grep -Ei "RSA/sha(256|512) signature.*${fingerprint: -8}: OK\$"; } || die "the release key did not sign $f"
+    [[ "$(rpm --dbpath "$tmp/db" -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm' "$f")" == "${native[i]}" ]] ||
+        die "$f is another package"
 done
+echo "check-release: $1 holds ${assets[*]}"

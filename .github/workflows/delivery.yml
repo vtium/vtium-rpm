@@ -22,8 +22,8 @@ jobs:
       - name: Install the verifier
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y rpm
-      - name: Download the four assets by ID
+          sudo apt-get install --no-install-recommends -y git gnupg jq rpm
+      - name: Download the assets by ID
         env:
           DRAFT: ${{ inputs.draft }}
           GH_TOKEN: ${{ github.token }}
@@ -32,7 +32,7 @@ jobs:
           [[ $DRAFT =~ ^[0-9]+$ ]]
           base=repos/vtium/vtium-rpm/releases
           gh api "$base/$DRAFT" >release.json
-          jq -e '.draft and .prerelease and (.assets|length==4)' release.json
+          jq -e '.draft and .prerelease and (.assets | length | . >= 3 and . <= 4)' release.json
           mkdir assets
           jq -r '.assets[] | [.id,.name] | @tsv' release.json | while read -r id file; do
             [[ $id =~ ^[0-9]+$ && $file =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]+$ && ! -e assets/$file ]]

@@ -6,6 +6,8 @@ Each builder compiles [the policy](vtium.te) with the distribution’s headers. 
 
 The [RPM recipe](../vtium.spec) and [file contexts](vtium.fc) work together. The systemd console units start `/usr/libexec/vtium/vtium` in `vtium_t`. The administrator command and the emergency getty unit use `/usr/bin/vtium`. Both files contain the same bytes. A hard link would give them the same label and prevent the recovery command from querying systemd. Fedora’s duplicate finder runs only on the data directory in this recipe.
 
+The commands of `vtium-config` and `vtium-tools` have no label or domain of their own. They run in the domain of the user who starts them, and so does the font helper when `vtium-config` starts it.
+
 The RPM installs the targeted policy at priority 200. On an active SELinux system it checks the labels on the service, workers, and units before enabling the console. The service hands authentication to the distribution’s `local_login_t`. The user’s SELinux mapping determines the shell context.
 
 One rule affects the whole `init_t` domain. It allows reading and writing PTY masters that systemd receives in its descriptor store. The rule grants no permission to open the device. The module adds no permissive domain or audit suppression.
@@ -71,18 +73,19 @@ The broker also uses the `kill` capability, because the helper runs under anothe
 
 The guest sends one image from each allowed place and one from `~/.ssh`, and compares VTium’s replies with [the expected list](../ci/native/images.expected). It turns each boolean on and off. Memory file systems with the labels of a FAT drive and of NFS and Samba shares stand in for the real ones. It checks that neither domain may read SSH keys, GnuPG keys or `~/.config`, and that the broker may not read home files. It also freezes the image helper, logs out and requires VTium to stop it.
 
-The upgrade guest starts from the published Alpha 18 packages, which [the pinned list](../ci/native/published.sha256) names, and checks that the upgrade changes the image helper’s label.
-
-
 The [guest test](../ci/native/packages) requires enforcement on each boot. It checks the service label, the login process, its parent broker, and the tester’s shell. The pinned images map the tester to `unconfined_t`. The drawing and session workers must have empty permitted, effective, and bounding capability sets with NoNewPrivs enabled. The guest checks for a stored descriptor and exercises the getty fallback on a free VT while the policy is installed.
 
 A shell alone could be the recovery getty. The clean guest visits VTs 1, 2, 4, 5 and 6 and returns to VT 3. It checks the active broker against the virtio card’s DRM client table after every switch.
 
 ## Remove the trial from a guest
 
-The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes both RPMs, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT.
+The removal test first attempts to erase the console with its service running. The RPM must refuse. The guest then stops the test units, removes every package, reboots, and checks getty and the absence of the module. For a manual trial, save work and log out first. Use a separate recovery connection to stop the VTium units before removing the RPM. Stopping a unit ends activity on its VT.
 
-The [offline test](../ci/test-policy-removal) runs the installed scriptlets with simulated service changes. On a running systemd system, a failed disable, or a new `vtium_t` or `vtium_image_t` process during disable, stops the erase. If the final check detects a late start after the files are gone, the RPM leaves the module loaded. These checks sample the process list. They cannot prevent a concurrent manual start.
+**A refused removal can still take the other packages away.** `dnf remove vtium` also removes `vtium-config`, `vtium-tools` and `vtium-tools-vt`, and goes on with them after `vtium` refuses. zypper stops at `vtium`, and has removed some of the others by then. `vtium-terminfo` refuses to go while `vtium` is installed, because every session on the console needs its terminal description. If you keep the console, run `dnf install` or `zypper install` with `vtium-config vtium-tools vtium-tools-vt`. When you try the removal again with zypper, name every package that is left, because zypper has forgotten that they came along with `vtium`.
+
+**Remove the packages from the running system.** Where systemd does not run, such as in a rescue chroot, vtium cannot give its VTs back to getty. The removal is then refused while `/etc/systemd/system` holds links to vtium's units. The message lists the links, and the commands that delete them and enable getty. An image build has no such links, so the packages can be removed there.
+
+The [offline test](../ci/test-policy-removal) runs the scriptlets with simulated service changes. On a running systemd system, a failed disable, or a new `vtium_t` or `vtium_image_t` process during disable, stops the erase. If the final check detects a late start after the files are gone, the RPM leaves the module loaded. These checks sample the process list. They cannot prevent a concurrent manual start.
 
 Keep the recovery connection open. Check the remaining state before retrying.
 
@@ -97,4 +100,4 @@ If the RPM is still installed, stop the remaining consoles after their users log
 
 ## What remains unverified
 
-These tests cover direct mode in a virtual machine. The guest used CPU drawing. In particular, SELinux denied executable memory for the software GPU driver. The policy also leaves access to kernel messages and some shader cache operations restricted. Keep the audit logs for review. The trial leaves hardware acceleration, seat mode, physical USB drives, network shares, and other user mappings open.
+These tests cover direct mode in a virtual machine. The guest used CPU drawing. In particular, SELinux denied executable memory for the software GPU driver. The policy also leaves access to kernel messages and some shader cache operations restricted. [A list](../ci/native/denials) names the denials that the guests show, and a new one fails the test. Denials that the base policy hides with `dontaudit` never reach the log or the test. Keep the audit logs for review. The trial leaves hardware acceleration, seat mode, physical USB drives, network shares, and other user mappings open.
