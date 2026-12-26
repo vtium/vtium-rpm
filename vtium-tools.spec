@@ -1,3 +1,15 @@
+# The small tools of vtium, from their own releases. ci/build-suite reads the
+# version from ci/suite.tsv and defines upstream, package_version and
+# revision.
+%global debug_package %{nil}
+%global _build_id_links none
+# The first vtium that leaves vtium-clipboard and vticlip to this package.
+%global first_vtium 0.1.0~alpha.19
+# The command vt has a package of its own, vtium-tools-vt, because another
+# program may be called vt. Change this line to bcond_with, or build with
+# --without vt_package, to put the command into vtium-tools again. Then
+# vtium-tools takes the place of vtium-tools-vt.
+%bcond_without vt_package
 Name:           vtium-tools
 Version:        %{package_version}
 %if 0%{?suse_version}
@@ -5,39 +17,53 @@ Release:        %{revision}.tw
 %else
 Release:        %{revision}%{?dist}
 %endif
-Summary:        Command-line tools for vtium
+Summary:        Small terminal tools: a markdown reader, ANSI art and copying
+# crate-notices.txt shows that every crate is taken under MIT too.
 License:        MIT
 URL:            https://github.com/vtium/%{name}
 Source0:        %{name}-%{upstream}.tar.gz
 Source1:        %{name}-%{upstream}-vendor.tar.zst
 Source2:        %{name}-%{upstream}-dependencies.tsv
 ExclusiveArch:  x86_64
-BuildRequires:  make gcc cargo >= 1.88 zstd
-# Alpha 18 owns both clipboard commands.
-Conflicts:      vtium < %{split_version}
-%bcond_without vt
-%if %{with vt}
-# An installed provider of the short name satisfies this recommendation.
-Recommends:     (vtium-tools-vt or /usr/bin/vt)
+# Python writes the copyright notices of the crates.
+BuildRequires:  make gcc cargo >= 1.88 python3 >= 3.11 zstd
+# Older packages of vtium hold vtium-clipboard and vticlip.
+Conflicts:      vtium < %{first_vtium}
+%if %{with vt_package}
+# Another package that holds /usr/bin/vt satisfies this too. So the command
+# comes along with vtium-tools, unless the machine has a vt already or gets
+# one in the same step, and it never stops the installation of vtium.
+Recommends:     (%{name}-vt or /usr/bin/vt)
+%else
+Provides:       %{name}-vt = %{version}-%{release}
+Obsoletes:      %{name}-vt < %{version}-%{release}
 %endif
-%global debug_package %{nil}
-%global _build_id_links none
 
 %description
-Copy text and run the other vtium tools. The clipboard commands
-vtium-clipboard and vticlip also work under their old names.
+vtium-tools holds small programs for people who live in a terminal. They work
+in any terminal, and look their best in vtium.
 
-%if %{with vt}
+"vtium-tools edit" opens a markdown file as a reader, with large headings and
+pictures. "vtium-tools art" shows BBS ANSI art, in a view that scrolls or as
+text. "vtium-tools copy" copies text from a script or a pipe to the terminal's
+clipboard. The older names vtium-clipboard and vticlip still work.
+
+%if %{with vt_package}
 %package vt
-Summary:        The vt command for vtium-tools
+Summary:        The short command vt for vtium-tools
+BuildArch:      noarch
 Requires:       %{name} = %{version}-%{release}
 
 %description vt
-Run vtium-tools by its short name, vt.
+This package adds the short name of vtium-tools, so that "vt edit FILE" does
+what "vtium-tools edit FILE" does. The command has a package of its own because
+another program may be called vt.
 %endif
 
 %prep
 %setup -q -n %{name}-%{upstream}
+# The archive holds the crates, and in vendor/vtium-notices the program that
+# writes their notices. The Makefile looks for both inside the source tree.
 tar -xf %{SOURCE1}
 
 %build
@@ -46,27 +72,32 @@ make build
 
 %install
 make install DESTDIR=%{buildroot} PREFIX=%{_prefix}
-install -Dm644 -t %{buildroot}%{_licensedir}/%{name} vendor/vtium-LICENSE vendor/vtium-COPYING
-install -Dm644 -t %{buildroot}%{_docdir}/%{name} %{SOURCE2}
-%if %{without vt}
-unlink %{buildroot}%{_bindir}/vt
+# The program holds a crate of vtium's, so vtium's LICENSE and COPYING come
+# with it.
+install -Dm644 -t %{buildroot}%{_datadir}/licenses/%{name} vendor/vtium-LICENSE vendor/vtium-COPYING
+install -Dm644 -t %{buildroot}%{_datadir}/doc/%{name} %{SOURCE2}
+%if %{with vt_package}
+install -Dm644 -t %{buildroot}%{_datadir}/licenses/%{name}-vt LICENSE
 %endif
 
 %check
-test "$(readlink %{buildroot}%{_bindir}/vticlip)" = vtium-tools
-test "$(readlink %{buildroot}%{_bindir}/vtium-clipboard)" = vtium-tools
-%if %{with vt}
-test "$(readlink %{buildroot}%{_bindir}/vt)" = vtium-tools
-%endif
+version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
+test -n "$version"
+for name in vtium-tools vt vtium-clipboard vticlip; do
+    test -x %{buildroot}%{_bindir}/$name
+done
+%{buildroot}%{_bindir}/%{name} --version | grep -Fx "%{name} $version"
+grep "^- %{name} [0-9]" %{buildroot}%{_datadir}/licenses/%{name}/crate-notices.txt
 
 %files
-%license %{_licensedir}/%{name}
-%doc %{_docdir}/%{name}
+%license %{_datadir}/licenses/%{name}
+%doc %{_datadir}/doc/%{name}
 %{_bindir}/%{name}
 %{_bindir}/vtium-clipboard
 %{_bindir}/vticlip
+%if %{with vt_package}
 
-%if %{with vt}
 %files vt
-%{_bindir}/vt
+%license %{_datadir}/licenses/%{name}-vt
 %endif
+%{_bindir}/vt
