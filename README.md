@@ -65,7 +65,7 @@ A version with a plus sign, such as `0.1.0-alpha.19+a1e136b03a8a`, is a local tr
 ci/make-trial vtium-config ../vtium-config 0.1.0-alpha.19 "$inputs"
 ```
 
-`make` reads the crates of the program's lock file from the network. The same commit gives the same files only with the same versions of cargo, tar and zstd, so run it for all three programs before you build elsewhere.
+The command needs cargo, and the network for crates that cargo does not have yet. Another version of cargo, tar or zstd can make other bytes from the same commit, and the build refuses those. So make the files again on each machine that builds a trial.
 
 ## Tests
 

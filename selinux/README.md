@@ -4,7 +4,9 @@ Each builder compiles [the policy](vtium.te) with the distribution’s headers. 
 
 ## Which processes change context
 
-The [RPM recipe](../vtium.spec) and [file contexts](vtium.fc) work together. The systemd console units start `/usr/libexec/vtium/vtium` in `vtium_t`. The administrator command and the emergency getty unit use `/usr/bin/vtium`. The commands of `vtium-config` and `vtium-tools` have no label or domain of their own, and run in the domain of the user who starts them. Both files contain the same bytes. A hard link would give them the same label and prevent the recovery command from querying systemd. Fedora’s duplicate finder runs only on the data directory in this recipe.
+The [RPM recipe](../vtium.spec) and [file contexts](vtium.fc) work together. The systemd console units start `/usr/libexec/vtium/vtium` in `vtium_t`. The administrator command and the emergency getty unit use `/usr/bin/vtium`. Both files contain the same bytes. A hard link would give them the same label and prevent the recovery command from querying systemd. Fedora’s duplicate finder runs only on the data directory in this recipe.
+
+The commands of `vtium-config` and `vtium-tools` have no label or domain of their own. They run in the domain of the user who starts them, and so does the font helper when `vtium-config` starts it.
 
 The RPM installs the targeted policy at priority 200. On an active SELinux system it checks the labels on the service, workers, and units before enabling the console. The service hands authentication to the distribution’s `local_login_t`. The user’s SELinux mapping determines the shell context.
 
